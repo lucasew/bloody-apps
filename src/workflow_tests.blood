@@ -87,14 +87,24 @@ test "command_task keeps its label" {
 
 test "progress tree walks parent links and draws connectors" {
     let nodes: Vec<TaskNode> = [
-        TaskNode { id: 1u64, parent: 0u64, name: "build", state: TaskState.Running, message: "" }
-        TaskNode { id: 2u64, parent: 1u64, name: "linux", state: TaskState.Done, message: "ok" }
-        TaskNode { id: 3u64, parent: 1u64, name: "mac", state: TaskState.Failed, message: "boom" }
-        TaskNode { id: 4u64, parent: 0u64, name: "package", state: TaskState.Pending, message: "" }
+        TaskNode { id: 1u64, parent: 0u64, name: "build", state: TaskState.Running, message: "", current: 0u64, total: 1u64 }
+        TaskNode { id: 2u64, parent: 1u64, name: "linux", state: TaskState.Done, message: "ok", current: 0u64, total: 1u64 }
+        TaskNode { id: 3u64, parent: 1u64, name: "mac", state: TaskState.Failed, message: "boom", current: 0u64, total: 1u64 }
+        TaskNode { id: 4u64, parent: 0u64, name: "package", state: TaskState.Pending, message: "", current: 0u64, total: 1u64 }
     ]
-    let out = format_task_tree(nodes)
-    assert out.contains("▶ build\n")
-    assert out.contains("├ ✔ linux: ok\n")
-    assert out.contains("└ ⚠ mac: boom\n")
-    assert out.contains("⏸ package\n")
+    let out = format_task_tree(nodes, 80u64)
+    assert out.contains("▶ build")
+    assert out.contains("├ ✔ linux: ok")
+    assert out.contains("└ ⚠ mac: boom")
+    assert out.contains("⏸ package")
+}
+
+test "progress tree includes a progress bar" {
+    let nodes: Vec<TaskNode> = [
+        TaskNode { id: 1u64, parent: 0u64, name: "done", state: TaskState.Done, message: "ok", current: 1u64, total: 1u64 }
+        TaskNode { id: 2u64, parent: 0u64, name: "pending", state: TaskState.Pending, message: "", current: 0u64, total: 1u64 }
+    ]
+    let out = format_task_tree(nodes, 80u64)
+    assert out.contains("done: ok [━━━━━━━━━━━━━━━━ 100%]")
+    assert out.contains("pending [──────────────── 0%]")
 }

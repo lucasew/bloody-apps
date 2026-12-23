@@ -37,6 +37,8 @@ pub struct TaskNode {
     pub name: str
     pub state: TaskState
     pub message: str
+    pub current: u64
+    pub total: u64
 }
 
 pub struct WorkflowReport {
@@ -62,10 +64,12 @@ pub shareable service TaskExecutor {
 /// ConsoleReporter without changing the scheduler.
 pub shareable service WorkflowReporter {
     fn render(nodes: Vec<TaskNode>);
+    fn log_chunk(label: str, is_err: bool, bytes: [u8]);
 }
 
 pub layer QuietReporter: WorkflowReporter {
     fn render(nodes: Vec<TaskNode>) { let _ = nodes }
+    fn log_chunk(label: str, is_err: bool, bytes: [u8]) { let _ = label; let _ = is_err; let _ = bytes }
 }
 
 fn state_glyph(state: TaskState) -> str {
@@ -146,8 +150,9 @@ fn node_prefix(nodes: Vec<TaskNode>, index: u64, depth: u64) -> str {
 }
 
 /// Render the task tree the way lewkit taskgroup progress does: walk the node list once,
-/// resolve parents by id, draw `├ └ │`, and attach the state glyph and optional message.
-pub fn format_task_tree(nodes: Vec<TaskNode>) -> str {
+/// resolve parents by id, draw `├ └ │`, state glyph, optional message and a progress bar.
+pub fn format_task_tree(nodes: Vec<TaskNode>, width: u64) -> str {
+    let bar_width = if width >= 72u64 { 16u64 } else { 8u64 }
     let out: str = ""
     for i in 0..nodes.len() {
         let depth = node_depth(nodes, i)
@@ -159,32 +164,77 @@ pub fn format_task_tree(nodes: Vec<TaskNode>) -> str {
             std.text.push(mut out, ": ")
             std.text.push(mut out, nodes[i].message)
         }
+        if nodes[i].total > 0u64 {
+            std.text.push(mut out, progress_bar(nodes[i].current, nodes[i].total, bar_width))
+        }
         std.text.push(mut out, "\n")
     }
     out
 }
 
+fn progress_bar(current: u64, total: u64, bar_width: u64) -> str {
+    if total == 0u64 { return "" }
+    let filled = if current >= total { bar_width } else { current * bar_width / total }
+    let pct = if current >= total { 100u64 } else { current * 100u64 / total }
+    let out: str = " ["
+    for i in 0..bar_width {
+        if i < filled {
+            std.text.push(mut out, "━")
+        } else {
+            std.text.push(mut out, "─")
+        }
+    }
+    std.text.push(mut out, " ")
+    std.text.push_u64(mut out, pct)
+    std.text.push(mut out, "%]")
+    out
+}
+
 pub layer ConsoleReporter: WorkflowReporter needs { std.sys.Stdio } {
     fn render(nodes: Vec<TaskNode>) {
-        let out = format_task_tree(nodes)
+        let out = format_task_tree(nodes, 80u64)
         try {
             std.sys.Stdio.write_err_bytes(out)?
         } catch {
             std.sys.IoError { .. } => std.sys.Stdio.eprintln("[workflow] failed to write progress tree"),
         }
     }
+    fn log_chunk(label: str, is_err: bool, bytes: [u8]) {
+        let prefix = if is_err { "[${label}:err] ".clone() } else { "[${label}] ".clone() }
+        let out: Vec<u8> = []
+        out.push_bytes(std.bytes.of_str(prefix).view_of())
+        out.push_bytes(bytes)
+        try {
+            std.sys.Stdio.write_err_bytes(out.view_of())?
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("[workflow] failed to stream task log"),
+        }
+    }
 }
 
-/// Real executor: runs one command through `std.sys.Process`, capturing stdout/stderr.
-pub layer ProcessExecutor: TaskExecutor needs { std.sys.Process } {
+fn flatten_log(text: str) -> str {
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 { return "" }
+    let lines = trimmed.lines()
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0u64 { std.text.push(mut out, " | ") }
+        std.text.push(mut out, lines[i].trim())
+    }
+    out
+}
+
+/// Real executor: streams child stdout/stderr chunks through the reporter while accumulating
+/// the final result for the task tree.
+pub layer ProcessExecutor: TaskExecutor needs { std.sys.Process, WorkflowReporter } {
     fn execute(task: WorkflowTask) -> TaskOutcome {
         let cmd = std.sys.command(task.program)
         if task.cwd.len() > 0u64 { std.sys.in_dir(mut cmd, task.cwd) }
         for i in 0..task.args.len() {
             std.sys.arg(mut cmd, task.args[i])
         }
-        let done = try {
-            std.sys.Process.run_status(cmd)?
+        let child = try {
+            std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
         } catch {
             std.sys.IoError { kind, path } => return TaskOutcome {
                 id: task.id
@@ -193,13 +243,52 @@ pub layer ProcessExecutor: TaskExecutor needs { std.sys.Process } {
                 detail: "spawn failed: ${std.sys.IoKind.message(kind)}: $path"
             },
         }
+        let out_all = std.bytes.Bytes.new()
+        let err_all = std.bytes.Bytes.new()
+        let buf = std.bytes.Bytes.new()
+        let exited = false
+        while true {
+            buf.clear()
+            let n = try { child.read_stdout_within(mut buf, 20_000_000u64)? } catch { std.sys.IoError { .. } => 0u64 }
+            if n > 0u64 {
+                out_all.push_bytes(buf.view_of())
+                WorkflowReporter.log_chunk(task.label, false, buf.view_of())
+            }
+            buf.clear()
+            let m = try { child.read_stderr_within(mut buf, 20_000_000u64)? } catch { std.sys.IoError { .. } => 0u64 }
+            if m > 0u64 {
+                err_all.push_bytes(buf.view_of())
+                WorkflowReporter.log_chunk(task.label, true, buf.view_of())
+            }
+            if !exited {
+                match try { child.try_wait()? } catch { std.sys.IoError { .. } => Option<std.sys.Exit>.Some(.Code { code: 1u8 }) } {
+                    .Some(_) => exited = true,
+                    .None => (),
+                }
+            }
+            if exited && n == 0u64 && m == 0u64 { break }
+        }
+        let done = try {
+            child.close()?
+        } catch {
+            std.sys.IoError { kind, path } => return TaskOutcome {
+                id: task.id
+                label: task.label.clone()
+                ok: false
+                detail: "close failed: ${std.sys.IoKind.message(kind)}: $path"
+            },
+        }
+        let out_stream = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(move out_all))
+        let err_stream = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(move err_all))
+        let out_text = if out_stream.trim().len() > 0u64 { out_stream } else { done.stdout.clone() }
+        let err_text = if err_stream.trim().len() > 0u64 { err_stream } else { done.stderr.clone() }
         match done.status {
             .Code { code } => {
                 if code == 0u8 {
-                    let detail = if done.stdout.trim().len() > 0u64 { done.stdout.trim().clone() } else { "ok" }
+                    let detail = if out_text.trim().len() > 0u64 { flatten_log(out_text) } else { "ok" }
                     return TaskOutcome { id: task.id, label: task.label.clone(), ok: true, detail }
                 }
-                let err = if done.stderr.trim().len() > 0u64 { done.stderr.trim().clone() } else { "exit ${code}" }
+                let err = if err_text.trim().len() > 0u64 { flatten_log(err_text) } else { "exit ${code}" }
                 TaskOutcome { id: task.id, label: task.label.clone(), ok: false, detail: err }
             },
             _ => TaskOutcome { id: task.id, label: task.label.clone(), ok: false, detail: "terminated abnormally" },
@@ -286,7 +375,7 @@ pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExec
     let nodes: Vec<TaskNode> = []
     for i in 0..tasks.len() {
         state.push(0u8)
-        nodes.push(TaskNode { id: tasks[i].id, parent: 0u64, name: tasks[i].label.clone(), state: TaskState.Pending, message: "" })
+        nodes.push(TaskNode { id: tasks[i].id, parent: 0u64, name: tasks[i].label.clone(), state: TaskState.Pending, message: "", current: 0u64, total: 1u64 })
     }
     WorkflowReporter.render(nodes)
     let outcomes: Vec<TaskOutcome> = []
@@ -310,6 +399,8 @@ pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExec
             batch.push(clone_task(tasks[idx]))
             nodes[idx].state = TaskState.Running
             nodes[idx].message = ""
+            nodes[idx].current = 0u64
+            nodes[idx].total = 1u64
         }
         WorkflowReporter.render(nodes)
         let results: Vec<TaskOutcome> = std.tasks.par_map(batch, |task| TaskExecutor.execute(task))
@@ -319,6 +410,8 @@ pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExec
             state[idx] = if results[k].ok { 2u8 } else { 3u8 }
             nodes[idx].state = if results[k].ok { TaskState.Done } else { TaskState.Failed }
             nodes[idx].message = results[k].detail.clone()
+            nodes[idx].current = if results[k].ok { 1u64 } else { 0u64 }
+            nodes[idx].total = 1u64
             outcomes.push(results[k].clone())
             remaining -= 1u64
             if !results[k].ok { failed = true }
