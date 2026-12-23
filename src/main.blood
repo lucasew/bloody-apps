@@ -3,7 +3,7 @@ namespace bloody_apps
 const VERSION: str = "0.1.0"
 
 pub fn usage_text() -> str {
-    "bloody-apps - build native Blood apps and package them for every desktop/mobile host\n\nusage: bloody-apps <command> [options]\n\ncommands:\n  new PATH             create a native Blood UI app project (pkg/ui)\n  build [TARGET]       build and package a Blood app (default: current host target)\n  run [TARGET] [-- ARGS...]\n                       build and run an app (adb for Android, open for macOS,\n                       simctl for iOS simulator, foreground for Linux/Windows)\n  show                 print the resolved application config as JSON\n  desktop              print the FreeDesktop entry for a Linux build\n  create HOST          scaffold a host directory: mac, ios, android\n  version              print the version\n  help                 print this help\n\ntargets:\n  TARGET is <os>-<arch>-<medium>, for example ios-arm64-ipa.\n  os: linux, darwin, windows, android, ios\n  arch: amd64 or arm64\n  medium: linux=appimage, darwin=app, windows=exe, android=apk,\n          ios=ipa (device) or app (simulator)\n  Partial forms are accepted: android, linux-arm64, linux-arm64-appimage.\n  Mobile OS without an arch defaults to arm64.\n\nshared options:\n  --dir DIR            app directory (default: .)\n  --config PATH        eletrocromo.json or a directory containing it\n  --id APP_ID          reverse-domain package id (default: br.tec.lew.<dir>)\n  --name APP_NAME      display name\n  --version VERSION    version name\n  --entry ENTRY        provider:ref entry (go:, static:, astro:)\n  --main DIR           project directory override\n  --icon PATH          app icon (PNG or ICNS)\n\nbuild options:\n  --out PATH           output artifact path (default: dist/<artifact>)\n  --binary PATH        use an existing executable / library instead of building with Blood\n  --app PATH           package an existing iOS .app into .ipa or copy an iOS .app\n  --lib PATH           package an existing Android .so into .apk\n  --dev                build Blood in dev mode (default: --release)\n\ncreate options:\n  --out DIR            destination host directory (default: dist/<name>)\n  --force              replace an existing non-empty directory\n"
+    "bloody-apps - build native Blood apps and package them for every desktop/mobile host\n\nusage: bloody-apps <command> [options]\n\ncommands:\n  new PATH             create a native Blood UI app project (pkg/ui)\n  build [TARGET]       build and package a Blood app (default: current host target)\n  build-all            build every electroromo target with the in-house Blood workflow\n  run [TARGET] [-- ARGS...]\n                       build and run an app (adb for Android, open for macOS,\n                       simctl for iOS simulator, foreground for Linux/Windows)\n  show                 print the resolved application config as JSON\n  desktop              print the FreeDesktop entry for a Linux build\n  create HOST          scaffold a host directory: mac, ios, android\n  version              print the version\n  help                 print this help\n\ntargets:\n  TARGET is <os>-<arch>-<medium>, for example ios-arm64-ipa.\n  os: linux, darwin, windows, android, ios\n  arch: amd64 or arm64\n  medium: linux=appimage, darwin=app, windows=exe, android=apk,\n          ios=ipa (device) or app (simulator)\n  Partial forms are accepted: android, linux-arm64, linux-arm64-appimage.\n  Mobile OS without an arch defaults to arm64.\n\nshared options:\n  --dir DIR            app directory (default: .)\n  --config PATH        eletrocromo.json or a directory containing it\n  --id APP_ID          reverse-domain package id (default: br.tec.lew.<dir>)\n  --name APP_NAME      display name\n  --version VERSION    version name\n  --entry ENTRY        provider:ref entry (go:, static:, astro:)\n  --main DIR           project directory override\n  --icon PATH          app icon (PNG or ICNS)\n\nbuild options:\n  --out PATH           output artifact path (default: dist/<artifact>)\n  --binary PATH        use an existing executable / library instead of building with Blood\n  --app PATH           package an existing iOS .app into .ipa or copy an iOS .app\n  --lib PATH           package an existing Android .so into .apk\n  --dev                build Blood in dev mode (default: --release)\n\ncreate options:\n  --out DIR            destination host directory (default: dist/<name>)\n  --force              replace an existing non-empty directory\n"
 }
 
 fn print_text(text: str) -> () needs { std.sys.Stdio } fails { Error } {
@@ -308,6 +308,57 @@ priv fn run_build(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
     0
 }
 
+priv fn run_build_all(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { Error } {
+    let parsed = parse_flags(args, 1, false)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    if parsed.out.trim().len() > 0 {
+        fail .Usage { message: "build-all writes every artifact into dist/; use build --out for one target" }
+    }
+    if parsed.binary.trim().len() > 0 || parsed.app.trim().len() > 0 || parsed.lib.trim().len() > 0 {
+        fail .Usage { message: "build-all builds from source; use build for --binary, --app or --lib" }
+    }
+    let _ = load_from_parsed(parsed)?
+    let self_exe = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { kind, path } => fail error_io(kind, path),
+    }
+    let flags: Vec<str> = []
+    for i in 1..args.len() { flags.push(args[i].clone()) }
+    let tasks: Vec<WorkflowTask> = []
+    let id = 1u64
+    for target_name in electroromo_targets() {
+        let argv: Vec<str> = ["build"]
+        for i in 0..flags.len() { argv.push(flags[i].clone()) }
+        argv.push(target_name.clone())
+        tasks.push(command_task(id, target_name, self_exe, argv, ""))
+        id += 1u64
+    }
+    let report = try {
+        provide { ProcessExecutor, ConsoleReporter } {
+            run_workflow(tasks)?
+        }
+    } catch {
+        WorkflowError.DuplicateTask { .. } => fail .Invalid { message: "workflow has duplicate task ids" },
+        WorkflowError.UnknownDependency { .. } => fail .Invalid { message: "workflow has unknown dependency" },
+        WorkflowError.Cycle { remaining } => fail .Invalid { message: "workflow has a dependency cycle: $remaining" },
+    }
+    let all_ok = true
+    for i in 0..report.outcomes.len() {
+        let outcome = report.outcomes[i]
+        if outcome.ok {
+            print_text("${outcome.detail}\n")?
+        } else {
+            all_ok = false
+            write_failure("${outcome.label}: ${outcome.detail}")
+        }
+    }
+    if all_ok { 0 } else { 1 }
+}
+
 priv fn run_run(args: Vec<str>, program_args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
     let parsed = parse_flags(args, 1, true)?
     if parsed.help {
@@ -323,7 +374,7 @@ priv fn run_run(args: Vec<str>, program_args: Vec<str>) -> u8 needs { std.sys.Ho
     0
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { Error } {
     if args.len() < 1 {
         print_text(usage_text())?
         return 2
@@ -346,6 +397,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
     match command {
         "new" | "init" => run_new(head)?,
         "build" | "package" => run_build(head)?,
+        "build-all" => run_build_all(head)?,
         "run" => run_run(head, program_args)?,
         "show" => run_show(head)?,
         "create" | "scaffold" => run_create(head)?,
@@ -375,7 +427,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
     }
     try {
-        dispatch(args)?
+        provide { std.tasks.PoolTasks } {
+            dispatch(args)?
+        }
     } catch {
         Error.Io { message } => { write_failure(message); 1 },
         Error.Json { message } => { write_failure(message); 1 },

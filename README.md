@@ -78,6 +78,12 @@ Build and package from the app directory:
 ../dist/bloody-apps build ios-arm64-ipa --out ../dist/Demo.ipa    # or --app path/to/Demo.app
 ```
 
+Build every electroromo target through the in-house Blood workflow (parallel host matrix, no mise build-all task):
+
+```bash
+../dist/bloody-apps build-all
+```
+
 Build and run in one command:
 
 ```bash
@@ -160,6 +166,7 @@ Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `tic
 | `src/template.blood` | Go-style template subset and render data for generated files |
 | `src/templates_data.blood` | Embedded `templates/app` files for `new` |
 | `src/scaffold.blood` | `new_app` and mac/ios/android host metadata scaffolds, Info.plist and manifest writers |
+| `src/workflow.blood` | In-house workflow graph/task scheduler with injected `TaskExecutor` + `WorkflowReporter` service layers (`build-all`) |
 | `src/build.blood` | Target parsing, pure-FFI cross staging (`mise.build.toml` envs), Linux trailer, macOS/iOS bundles, IPA/APK packagers, `run` launchers |
 | `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Linux/Windows/Android targets |
 | `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot/x64 IR patch, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |

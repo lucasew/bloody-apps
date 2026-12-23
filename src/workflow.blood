@@ -1,0 +1,229 @@
+namespace bloody_apps
+
+/// One node in a workflow graph. Tasks are pure data; execution is injected through
+/// [[TaskExecutor]] so tests can replace real process execution with a deterministic layer.
+@derive(Eq, Show)
+pub struct WorkflowTask {
+    pub id: u64
+    pub label: str
+    pub program: str
+    pub args: Vec<str>
+    pub cwd: str
+    pub deps: Vec<u64>
+}
+
+@derive(Eq, Show)
+pub struct TaskOutcome {
+    pub id: u64
+    pub label: str
+    pub ok: bool
+    pub detail: str
+}
+
+pub struct WorkflowReport {
+    pub outcomes: Vec<TaskOutcome>
+    pub ok: bool
+}
+
+@derive(Eq, Show)
+pub enum WorkflowError {
+    DuplicateTask { id: u64 }
+    UnknownDependency { task: u64, dep: u64 }
+    Cycle { remaining: str }
+}
+
+/// Effect boundary for workflow execution. Live builds run OS processes; tests provide a fake
+/// layer and inspect scheduling/outcomes without touching the host.
+pub shareable service TaskExecutor {
+    fn execute(task: WorkflowTask) -> TaskOutcome;
+}
+
+/// Progress observer injected independently from execution. A terminal UI (pkg/tui) or native view (pkg/ui)
+/// can implement this service without changing the scheduler.
+pub shareable service WorkflowReporter {
+    fn started(task: WorkflowTask);
+    fn finished(outcome: TaskOutcome);
+}
+
+pub layer QuietReporter: WorkflowReporter {
+    fn started(task: WorkflowTask) { let _ = task }
+    fn finished(outcome: TaskOutcome) { let _ = outcome }
+}
+
+pub layer ConsoleReporter: WorkflowReporter needs { std.sys.Stdio } {
+    fn started(task: WorkflowTask) {
+        std.sys.Stdio.eprintln("[workflow] start ${task.label}")
+    }
+    fn finished(outcome: TaskOutcome) {
+        if outcome.ok {
+            std.sys.Stdio.eprintln("[workflow] done  ${outcome.label}")
+        } else {
+            std.sys.Stdio.eprintln("[workflow] fail  ${outcome.label}: ${outcome.detail}")
+        }
+    }
+}
+
+/// Real executor: runs one command through `std.sys.Process`, capturing stdout/stderr.
+pub layer ProcessExecutor: TaskExecutor needs { std.sys.Process } {
+    fn execute(task: WorkflowTask) -> TaskOutcome {
+        let cmd = std.sys.command(task.program)
+        if task.cwd.len() > 0u64 { std.sys.in_dir(mut cmd, task.cwd) }
+        for i in 0..task.args.len() {
+            std.sys.arg(mut cmd, task.args[i])
+        }
+        let done = try {
+            std.sys.Process.run_status(cmd)?
+        } catch {
+            std.sys.IoError { kind, path } => return TaskOutcome {
+                id: task.id
+                label: task.label.clone()
+                ok: false
+                detail: "spawn failed: ${std.sys.IoKind.message(kind)}: $path"
+            },
+        }
+        match done.status {
+            .Code { code } => {
+                if code == 0u8 {
+                    let detail = if done.stdout.trim().len() > 0u64 { done.stdout.trim().clone() } else { "ok" }
+                    return TaskOutcome { id: task.id, label: task.label.clone(), ok: true, detail }
+                }
+                let err = if done.stderr.trim().len() > 0u64 { done.stderr.trim().clone() } else { "exit ${code}" }
+                TaskOutcome { id: task.id, label: task.label.clone(), ok: false, detail: err }
+            },
+            _ => TaskOutcome { id: task.id, label: task.label.clone(), ok: false, detail: "terminated abnormally" },
+        }
+    }
+}
+
+fn copy_args(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..xs.len() {
+        out.push(xs[i].clone())
+    }
+    out
+}
+
+fn copy_deps(xs: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..xs.len() {
+        out.push(xs[i])
+    }
+    out
+}
+
+fn clone_task(t: WorkflowTask) -> WorkflowTask {
+    WorkflowTask {
+        id: t.id
+        label: t.label.clone()
+        program: t.program.clone()
+        args: copy_args(t.args)
+        cwd: t.cwd.clone()
+        deps: copy_deps(t.deps)
+    }
+}
+
+fn task_index(tasks: Vec<WorkflowTask>, id: u64) -> Option<u64> {
+    let i = 0u64
+    while i < tasks.len() {
+        if tasks[i].id == id { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+fn validate_workflow(tasks: Vec<WorkflowTask>) -> () fails { WorkflowError } {
+    for i in 0..tasks.len() {
+        let id = tasks[i].id
+        let j = i + 1u64
+        while j < tasks.len() {
+            if tasks[j].id == id { fail .DuplicateTask { id } }
+            j += 1u64
+        }
+        for k in 0..tasks[i].deps.len() {
+            let dep = tasks[i].deps[k]
+            if task_index(tasks, dep) is .None {
+                fail .UnknownDependency { task: id, dep }
+            }
+        }
+    }
+}
+
+fn ready_task_indices(tasks: Vec<WorkflowTask>, state: Vec<u8>) -> Vec<u64> {
+    let ready: Vec<u64> = []
+    for i in 0..tasks.len() {
+        if state[i] != 0u8 { continue }
+        let ok = true
+        for k in 0..tasks[i].deps.len() {
+            if task_index(tasks, tasks[i].deps[k]) is .Some(di) {
+                if state[di] != 2u8 {
+                    ok = false
+                    break
+                }
+            }
+        }
+        if ok { ready.push(i) }
+    }
+    ready
+}
+
+/// Execute a workflow graph in dependency order. Independent tasks in one level run through
+/// `std.tasks.par_map`; the injected [[TaskExecutor]] controls what executing a task means.
+pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExecutor, WorkflowReporter, std.tasks.Tasks } fails { WorkflowError } {
+    validate_workflow(tasks)?
+    let state: Vec<u8> = []
+    for _ in 0..tasks.len() { state.push(0u8) }
+    let outcomes: Vec<TaskOutcome> = []
+    let remaining = tasks.len()
+    let ok = true
+    while remaining > 0u64 {
+        let ready = ready_task_indices(tasks, state)
+        if ready.len() == 0u64 {
+            let pending: str = ""
+            for i in 0..tasks.len() {
+                if state[i] == 0u8 {
+                    if pending.len() > 0u64 { std.text.push(mut pending, ", ") }
+                    std.text.push(mut pending, tasks[i].label)
+                }
+            }
+            fail .Cycle { remaining: pending }
+        }
+        let batch: Vec<WorkflowTask> = []
+        for k in 0..ready.len() {
+            batch.push(clone_task(tasks[ready[k]]))
+        }
+        let results: Vec<TaskOutcome> = std.tasks.par_map(batch, |task| {
+            WorkflowReporter.started(task)
+            let result = TaskExecutor.execute(task)
+            WorkflowReporter.finished(result)
+            result
+        })
+        let failed = false
+        for k in 0..ready.len() {
+            let idx = ready[k]
+            state[idx] = if results[k].ok { 2u8 } else { 3u8 }
+            outcomes.push(results[k].clone())
+            remaining -= 1u64
+            if !results[k].ok { failed = true }
+        }
+        if failed {
+            ok = false
+            break
+        }
+    }
+    WorkflowReport { outcomes, ok }
+}
+
+/// Task helper: process command with no dependencies.
+pub fn command_task(id: u64, label: str, program: str, args: Vec<str>, cwd: str) -> WorkflowTask {
+    dependent_task(id, label, program, args, cwd, [])
+}
+
+/// Task helper: process command blocked on `deps`.
+pub fn dependent_task(id: u64, label: str, program: str, args: Vec<str>, cwd: str, deps: Vec<u64>) -> WorkflowTask {
+    WorkflowTask { id, label: label.clone(), program: program.clone(), args: copy_args(args), cwd: cwd.clone(), deps: copy_deps(deps) }
+}
+
+/// Collect the electroromo host matrix as canonical target names.
+pub fn electroromo_targets() -> Vec<str> {
+    ["linux-amd64-appimage", "linux-arm64-appimage", "darwin-amd64-app", "darwin-arm64-app", "windows-amd64-exe", "windows-arm64-exe", "android-arm64-apk", "ios-arm64-app", "ios-arm64-ipa"]
+}

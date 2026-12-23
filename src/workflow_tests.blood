@@ -1,0 +1,86 @@
+namespace bloody_apps
+
+priv layer WorkflowAlwaysOk: TaskExecutor {
+    fn execute(task: WorkflowTask) -> TaskOutcome {
+        TaskOutcome { id: task.id, label: task.label.clone(), ok: true, detail: "ok" }
+    }
+}
+
+priv layer WorkflowFailId(fail_id: u64): TaskExecutor {
+    fn execute(task: WorkflowTask) -> TaskOutcome {
+        TaskOutcome { id: task.id, label: task.label.clone(), ok: task.id != fail_id, detail: if task.id == fail_id { "boom" } else { "ok" } }
+    }
+}
+
+priv fn wf_task(id: u64, deps: Vec<u64>) -> WorkflowTask {
+    dependent_task(id, "task-$id", "true", [], ".", deps)
+}
+
+test "workflow runs tasks in dependency order" {
+    provide { std.tasks.PoolTasks, WorkflowAlwaysOk, QuietReporter } {
+        let tasks: Vec<WorkflowTask> = [wf_task(1u64, []), wf_task(2u64, [1u64]), wf_task(3u64, [2u64])]
+        let report = run_workflow(tasks)?
+        assert report.ok
+        assert report.outcomes.len() == 3u64
+        assert report.outcomes[0u64].id == 1u64
+        assert report.outcomes[0u64].label == "task-1"
+        assert report.outcomes[1u64].id == 2u64
+        assert report.outcomes[2u64].id == 3u64
+    }
+}
+
+test "workflow stops on a failed task and reports it" {
+    provide { std.tasks.PoolTasks, WorkflowFailId(2u64), QuietReporter } {
+        let tasks: Vec<WorkflowTask> = [wf_task(1u64, []), wf_task(2u64, [1u64]), wf_task(3u64, [2u64])]
+        let report = run_workflow(tasks)?
+        assert !report.ok
+        assert report.outcomes.len() == 2u64
+        assert !report.outcomes[1u64].ok
+        assert report.outcomes[1u64].detail == "boom"
+    }
+}
+
+test "workflow rejects duplicate ids and unknown dependencies" {
+    provide { std.tasks.PoolTasks, WorkflowAlwaysOk, QuietReporter } {
+        let dup: Vec<WorkflowTask> = [wf_task(1u64, []), wf_task(1u64, [])]
+        let dup_failed = try {
+            let _ = run_workflow(dup)?
+            false
+        } catch {
+            WorkflowError.DuplicateTask { .. } => true,
+            WorkflowError.UnknownDependency { .. } => false,
+            WorkflowError.Cycle { .. } => false,
+        }
+        assert dup_failed
+        let missing: Vec<WorkflowTask> = [wf_task(1u64, [9u64])]
+        let missing_failed = try {
+            let _ = run_workflow(missing)?
+            false
+        } catch {
+            WorkflowError.UnknownDependency { .. } => true,
+            WorkflowError.DuplicateTask { .. } => false,
+            WorkflowError.Cycle { .. } => false,
+        }
+        assert missing_failed
+    }
+}
+
+test "workflow detects cycles" {
+    provide { std.tasks.PoolTasks, WorkflowAlwaysOk, QuietReporter } {
+        let tasks: Vec<WorkflowTask> = [wf_task(1u64, [2u64]), wf_task(2u64, [1u64])]
+        let cycle = try {
+            let _ = run_workflow(tasks)?
+            false
+        } catch {
+            WorkflowError.Cycle { remaining } => remaining.contains("task-1") && remaining.contains("task-2"),
+            WorkflowError.DuplicateTask { .. } => false,
+            WorkflowError.UnknownDependency { .. } => false,
+        }
+        assert cycle
+    }
+}
+
+test "command_task keeps its label" {
+    let t = command_task(7u64, "linux-amd64-appimage", "true", [], "")
+    assert t.label == "linux-amd64-appimage"
+}
