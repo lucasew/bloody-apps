@@ -326,6 +326,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
             }
             AppKit.send_event(app, ev)
         }
+        AppKit.update_windows(app)
         sp.write(st)
         total
     }
