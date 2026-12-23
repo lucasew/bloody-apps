@@ -427,7 +427,6 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     write_text(main_path, wired)?
     make_dir_all(std.path.join(stage, "macstubs"))?
     write_text(std.path.join(stage, "macstubs/libobjc.tbd"), mac_ffi_stub_tbd())?
-    write_text(std.path.join(stage, "mac_render.c"), mac_render_c())?
     write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
     write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
     write_text(std.path.join(stage, "unix_stubs.c"), ffi_unix_stubs_c())?
