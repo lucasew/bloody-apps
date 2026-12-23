@@ -81,7 +81,7 @@ pub extern service AppKit {
     @objc("sharedApplication") fn shared_app(cls: ObjcId) -> ObjcId;
     @objc("setActivationPolicy:") fn set_activation_policy(app: ObjcId, policy: i64);
     @objc("finishLaunching") fn finish_launching(app: ObjcId);
-    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: ObjcId, mask: u64, date: ObjcId, mode: ObjcId, dequeue: bool) -> ObjcId;
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: ObjcId, mask: u64, date: ObjcId, mode: ObjcId, dequeue: bool) -> u64;
     @objc("sendEvent:") fn send_event(app: ObjcId, ev: ObjcId);
     @objc("updateWindows") fn update_windows(app: ObjcId);
     @objc("alloc") fn alloc(cls: ObjcId) -> ObjcId;
@@ -279,8 +279,9 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
         let mode = AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), std.ffi.cstr_static("kCFRunLoopDefaultMode"))
         let total = 0u64
         loop {
-            let ev = AppKit.next_event(app, 0xFFFFFFFFFFFFFFFFu64, date, mode, true)
-            if ev.raw == 0u64 { break }
+            let ev_raw = AppKit.next_event(app, 0xFFFFFFFFFFFFFFFFu64, date, mode, true)
+            if ev_raw == 0u64 { break }
+            let ev = ObjcId { raw: ev_raw }
             let t = AppKit.ev_type(ev)
             if t == 10u64 || t == 11u64 {
                 let code = AppKit.ev_keycode(ev)
