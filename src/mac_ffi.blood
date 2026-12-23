@@ -63,6 +63,7 @@ pub struct HostState {
     pub visible: u32,
     pub closed: u32,
     pub events_len: u32,
+    pub render: u64,
     pub events: [HostEvent; 8],
 }
 
@@ -103,6 +104,15 @@ pub extern service RawObjc {
     @indirect fn size_void(fp: u64, recv: u64, sel: u64, w: f64, h: f64);
 }
 
+pub extern service MacRender {
+    fn create(view: u64, w: u32, h: u32) -> u64 = "bloody_mac_render_create";
+    fn destroy(r: u64) = "bloody_mac_render_destroy";
+    fn present(r: u64, quads: [QuadInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect]) = "bloody_mac_render_present";
+    fn measure(r: u64, text: [u8], size_pt: f32, face: u64, family: [u8]) -> f32 = "bloody_mac_render_measure";
+    fn font_metrics(r: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 = "bloody_mac_render_font_metrics";
+    fn mouse_pos(view: u64, ev: u64) -> u64 = "bloody_mac_render_mouse_pos";
+}
+
 fn raw_msg_send() -> u64 needs { CLib } {
     let lib = CLib.dlopen(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
     CLib.dlsym(lib, std.ffi.cstr_static("objc_msgSend"))
@@ -121,6 +131,7 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
         visible: 1u32
         closed: 0u32
         events_len: 0u32
+        render: 0u64
         events: [zero, zero, zero, zero, zero, zero, zero, zero]
     }
     sp.write(init)
@@ -136,7 +147,7 @@ pub fn now_ns() -> u64 { provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
 @c_fn("blood_ui_open")
 pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { std.mem.Arena, CLib, AppKit, RawObjc } {
+    provide { std.mem.Arena, CLib, AppKit, RawObjc, MacRender } {
         let _ = kind
         let _ = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/AppKit.framework/AppKit"), 2i32)
         let app = AppKit.shared_app(CLib.get_class(std.ffi.cstr_static("NSApplication")))
@@ -161,6 +172,7 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         st.view = view
         st.width = wf
         st.height = hf
+        st.render = MacRender.create(view.raw, w.to_u32(), h.to_u32())
         sp.write(st)
         sp.raw()
     }
@@ -169,12 +181,14 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
 
 @c_fn("blood_ui_close")
 pub fn close_win(host: u64) -> u64 {
-    provide { std.Unsafe, CLib, AppKit } {
+    provide { std.Unsafe, CLib, AppKit, MacRender } {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         if st.closed == 0u32 {
             AppKit.close(st.window)
+            if st.render != 0u64 { MacRender.destroy(st.render) }
+            st.render = 0u64
             st.closed = 1u32
         }
         sp.write(st)
@@ -269,7 +283,12 @@ fn map_key(code: u64) -> i32 {
     }
 }
 
-fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit } {
+fn translate_mods(flags: u64) -> u32 {
+    let m = ((flags >> 20u64) & 1u64) | ((flags >> 16u64) & 2u64) | ((flags >> 17u64) & 4u64) | ((flags >> 15u64) & 8u64)
+    m.to_u32()
+}
+
+fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit, MacRender } {
     {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
@@ -283,13 +302,24 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
             if ev_raw == 0u64 { break }
             let ev = ObjcId { raw: ev_raw }
             let t = AppKit.ev_type(ev)
-            if t == 10u64 || t == 11u64 {
+            if t == 1u64 || t == 2u64 || t == 5u64 || t == 6u64 {
+                if st.events_len < 8u32 {
+                    let packed = MacRender.mouse_pos(st.view.raw, ev.raw)
+                    let x = (packed & 0xFFFFFFFFu64).to_u32().to_i32()
+                    let y = (packed >> 32u64).to_u32().to_i32()
+                    let kind: u32 = if t == 1u64 { 4u32 } else if t == 2u64 { 5u32 } else { 3u32 }
+                    let mods = if t == 1u64 || t == 6u64 { translate_mods(AppKit.ev_mods(ev)) } else { 0u32 }
+                    st.events[st.events_len.to_u64()] = HostEvent { kind, mods, a: x, b: y, t_ns: CLib.clock_gettime_nsec_np(6u32) }
+                    st.events_len += 1u32
+                    total += 1u64
+                }
+            } else if t == 10u64 || t == 11u64 {
                 let code = AppKit.ev_keycode(ev)
                 let kc = map_key(code)
                 if kc != 0 && st.events_len < 8u32 {
                     let k: u32 = if t == 10u64 { 7u32 } else { 18u32 }
-                    let mods = (AppKit.ev_mods(ev) & 0xFFFFFu64).to_u32()
-                    st.events[st.events_len.to_u64()] = HostEvent { kind: k, mods: mods, a: kc, b: code.to_i32(), t_ns: provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
+                    let mods = translate_mods(AppKit.ev_mods(ev))
+                    st.events[st.events_len.to_u64()] = HostEvent { kind: k, mods: mods, a: kc, b: code.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
                     st.events_len += 1u32
                     total += 1u64
                 }
@@ -303,7 +333,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
 
 @c_fn("blood_ui_poll")
 pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
-    provide { std.Unsafe, CLib, AppKit, std.mem.Arena } {
+    provide { std.Unsafe, CLib, AppKit, MacRender, std.mem.Arena } {
         if host == 0u64 { return 0u64 }
         let _ = pump_events(host)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
@@ -339,8 +369,15 @@ pub fn wait_ms(wait_ms: u64) {
 
 @c_fn("blood_ui_present_frame")
 pub fn present_frame(host: u64, quads: [QuadInst], tris: [u8], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [u8], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
-    let _ = (host, quads, tris, icons, runs, text_bytes, strokes, images, clips, flags, sidebar_w_milli)
-    1u64
+    let _ = (tris, icons, strokes, images, flags, sidebar_w_milli)
+    provide { std.Unsafe, MacRender } {
+        if host == 0u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        if st.render == 0u64 { return 0u64 }
+        MacRender.present(st.render, quads, runs, text_bytes, clips)
+        1u64
+    }
 }
 
 @c_fn("blood_ui_gpu_fence")
@@ -356,13 +393,31 @@ pub fn clipboard_read(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u
 pub fn clipboard_write(host: u64, text: [u8]) -> u64 { let _ = (host, text); 0u64 }
 @c_fn("blood_ui_measure_text")
 pub fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 {
-    let _ = (host, weight, family)
+    provide { std.Unsafe, MacRender } {
+        if host != 0u64 {
+            let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+            let st = sp.read()
+            if st.render != 0u64 {
+                let w = MacRender.measure(st.render, text, size_pt, weight, family)
+                if w > 0.0 { return w }
+            }
+        }
+    }
     text.len.to_f32() * size_pt * 0.58
 }
 @c_fn("blood_ui_font_metrics")
 pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
-    let _ = (host, face)
     if out.len < 4u64 { return 0u64 }
+    provide { std.Unsafe, MacRender } {
+        if host != 0u64 {
+            let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+            let st = sp.read()
+            if st.render != 0u64 {
+                let n = MacRender.font_metrics(st.render, size_pt, face, mut out)
+                if n > 0u64 { return n }
+            }
+        }
+    }
     out[0u64] = size_pt * 0.8
     out[1u64] = size_pt * 0.25
     out[2u64] = 0.0
@@ -813,7 +868,11 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if a.contains(".blood/pkgs/") && zigcc_is_skipped_source(a) {
             orig = a.clone()
-            out.push("${stage}/empty.c")
+            if std.text.ends_with(a, "shell_mac.m") {
+                out.push("${stage}/mac_render.c")
+            } else {
+                out.push("${stage}/empty.c")
+            }
             i += 1u64
             continue
         }
@@ -892,6 +951,7 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if raw.len() > 0u64 {
             let fixed = std.text.replace(raw, "${stage}/empty.c", orig)
+            let fixed = std.text.replace(fixed, "${stage}/mac_render.c", orig)
             let _ = try {
                 std.sys.write_text(mf, fixed)?
             } catch {
