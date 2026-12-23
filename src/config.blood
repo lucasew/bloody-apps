@@ -1,0 +1,573 @@
+namespace bloody_apps
+
+/// One extension + MIME pair from the `files` capability.
+@derive(Eq, Show)
+pub struct FileType {
+    pub ext: str
+    pub mime: str
+}
+
+@derive(Eq, Show)
+pub struct URLCap {
+    pub schemes: Vec<str>
+}
+
+@derive(Eq, Show)
+pub struct FilesCap {
+    pub types: Vec<FileType>
+}
+
+/// The closed capability catalog of `eletrocromo.json`.
+@derive(Eq, Show)
+pub struct Capabilities {
+    pub url: Option<URLCap>
+    pub files: Option<FilesCap>
+    pub share: bool
+}
+
+/// App identity loaded from `eletrocromo.json`, a host scaffold, or CLI flags.
+@derive(Eq, Show)
+pub struct Config {
+    pub package_id: str
+    pub app_name: str
+    pub version_name: str
+    pub version_code: u64
+    pub entry: str
+    pub go_main: str
+    pub icon: str
+    pub generator: str
+    pub abis: Vec<str>
+    pub capabilities: Capabilities
+}
+
+pub fn Capabilities.empty(c: Capabilities) -> bool {
+    let url_empty = match c.url {
+        .Some(u) => u.schemes.len() == 0,
+        .None => true,
+    }
+    let files_empty = match c.files {
+        .Some(f) => f.types.len() == 0,
+        .None => true,
+    }
+    url_empty && files_empty && !c.share
+}
+
+pub fn Capabilities.none() -> Capabilities {
+    Capabilities { url: .None, files: .None, share: false }
+}
+
+pub fn Config.empty() -> Config {
+    Config {
+        package_id: ""
+        app_name: ""
+        version_name: ""
+        version_code: 0
+        entry: ""
+        go_main: ""
+        icon: ""
+        generator: ""
+        abis: []
+        capabilities: Capabilities.none()
+    }
+}
+
+/// The standard project config name next to an app.
+pub fn config_file_name() -> str {
+    "eletrocromo.json"
+}
+
+// ---- JSON parsing ----
+
+priv fn field_optional_str(c: std.json.Cursor, key: str) -> Option<str> fails { Error } {
+    try { c.opt_str(key)? } catch { std.json.Bad { .. } => fail .Json { message: "invalid field \"$key\"" } }
+}
+
+priv fn field_optional_u64(c: std.json.Cursor, key: str) -> Option<u64> fails { Error } {
+    try { c.opt_u64(key)? } catch { std.json.Bad { .. } => fail .Json { message: "invalid field \"$key\"" } }
+}
+
+priv fn field_optional_cursor(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> fails { Error } {
+    try { c.opt_field(key)? } catch { std.json.Bad { .. } => fail .Json { message: "invalid field \"$key\"" } }
+}
+
+priv fn cursor_str(c: std.json.Cursor) -> str fails { Error } {
+    try { c.as_str()? } catch { std.json.Bad { .. } => fail .Json { message: "expected a string" } }
+}
+
+priv fn cursor_optional_str(c: std.json.Cursor, key: str) -> str fails { Error } {
+    match field_optional_str(c, key)? {
+        .Some(value) => value,
+        .None => "",
+    }
+}
+
+priv fn parse_string_array(c: std.json.Cursor) -> Vec<str> fails { Error } {
+    let out = []
+    let cursor = c
+    while true {
+        let item = try { cursor.next_elem()? } catch {
+            std.json.Bad { .. } => fail .Json { message: "expected an array of strings" },
+        }
+        match item {
+            .Some(elem) => {
+                let value = cursor_str(elem)?
+                out.push(value)
+            },
+            .None => break,
+        }
+    }
+    out
+}
+
+priv fn cursor_kind(c: std.json.Cursor) -> std.json.Kind fails { Error } {
+    try { c.kind()? } catch { std.json.Bad { .. } => fail .Json { message: "invalid JSON value" } }
+}
+
+priv fn parse_url_capability(c: std.json.Cursor) -> URLCap fails { Error } {
+    if !(cursor_kind(c)? is std.json.Kind.Object) {
+        fail .Invalid { message: "capabilities.url must be an object" }
+    }
+    let schemes = match field_optional_cursor(c, "schemes")? {
+        .Some(list) => parse_string_array(list)?,
+        .None => [],
+    }
+    URLCap { schemes }
+}
+
+priv fn parse_file_type(c: std.json.Cursor) -> FileType fails { Error } {
+    if !(cursor_kind(c)? is std.json.Kind.Object) {
+        fail .Invalid { message: "capabilities.files.types item must be an object" }
+    }
+    FileType {
+        ext: cursor_optional_str(c, "ext")?
+        mime: cursor_optional_str(c, "mime")?
+    }
+}
+
+priv fn parse_files_capability(c: std.json.Cursor) -> FilesCap fails { Error } {
+    if !(cursor_kind(c)? is std.json.Kind.Object) {
+        fail .Invalid { message: "capabilities.files must be an object" }
+    }
+    let types = []
+    match field_optional_cursor(c, "types")? {
+        .Some(list) => {
+            let cursor = list
+            while true {
+                let item = try { cursor.next_elem()? } catch {
+                    std.json.Bad { .. } => fail .Json { message: "expected an array of file types" },
+                }
+                match item {
+                    .Some(elem) => {
+                        let ft = parse_file_type(elem)?
+                        types.push(ft)
+                    },
+                    .None => break,
+                }
+            }
+        },
+        .None => {},
+    }
+    FilesCap { types }
+}
+
+priv fn cursor_raw_str(c: std.json.Cursor) -> str fails { Error } {
+    let raw = try { c.raw()? } catch {
+        std.json.Bad { .. } => fail .Json { message: "invalid raw JSON value" },
+    }
+    try { std.text.from_utf8_slice(raw)? } catch {
+        std.Malformed { .. } => fail .Json { message: "capabilities is not valid UTF-8" },
+    }
+}
+
+priv fn parse_capabilities_cursor(c: std.json.Cursor) -> Capabilities fails { Error } {
+    if !(cursor_kind(c)? is std.json.Kind.Object) {
+        fail .Invalid { message: "capabilities must be an object" }
+    }
+    let url: Option<URLCap> = .None
+    let files: Option<FilesCap> = .None
+    let share = false
+    let cursor = c
+    while true {
+        let field = try { cursor.next_field()? } catch {
+            std.json.Bad { .. } => fail .Json { message: "invalid capabilities object" },
+        }
+        match field {
+            .Some(entry) => {
+                let key = entry.key_str() catch { std.json.Bad { .. } => fail .Json { message: "invalid capability key" } }
+                match key {
+                    "url" => url = .Some(parse_url_capability(entry.value)?),
+                    "files" => files = .Some(parse_files_capability(entry.value)?),
+                    "share" => {
+                        if !(cursor_kind(entry.value)? is std.json.Kind.Object) {
+                            fail .Invalid { message: "capabilities.share must be an object" }
+                        }
+                        share = true
+                    },
+                    _ => fail .Invalid { message: "unknown capability: \"$key\"" },
+                }
+            },
+            .None => break,
+        }
+    }
+    let cap = Capabilities { url, files, share }
+    validate_capabilities(move cap)?
+}
+
+/// Parse and validate the JSON capabilities object.
+pub fn parse_capabilities(text: str) -> Capabilities fails { Error } {
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    parse_capabilities_cursor(root)?
+}
+
+/// Parse `eletrocromo.json`. Version fields are read for round-trip compatibility,
+/// but the release stamp stays git-derived when a caller builds a host.
+pub fn parse_config(text: str) -> Config fails { Error } {
+    let root = std.json.Cursor.new(std.bytes.of_str(text))
+    if !(cursor_kind(root)? is std.json.Kind.Object) {
+        fail .Json { message: "eletrocromo.json must be an object" }
+    }
+    let _schema = field_optional_u64(root, "schema_version")?
+    let abis = match field_optional_cursor(root, "abis")? {
+        .Some(list) => parse_string_array(list)?,
+        .None => [],
+    }
+    let capabilities = match field_optional_cursor(root, "capabilities")? {
+        .Some(cap) => parse_capabilities(cursor_raw_str(cap)?)?,
+        .None => Capabilities.none(),
+    }
+    Config {
+        package_id: cursor_optional_str(root, "package_id")?
+        app_name: cursor_optional_str(root, "app_name")?
+        version_name: cursor_optional_str(root, "version_name")?
+        version_code: field_optional_u64(root, "version_code")? ?? 0
+        entry: cursor_optional_str(root, "entry")?
+        go_main: cursor_optional_str(root, "go_main")?
+        icon: cursor_optional_str(root, "icon")?
+        generator: cursor_optional_str(root, "generator")?
+        abis
+        capabilities
+    }
+}
+
+/// Read `eletrocromo.json` from a file or a directory containing it.
+/// Returns the config and the directory relative fields resolve against.
+pub fn load_config(path: str) -> (Config, str) needs { std.sys.Fs } fails { Error } {
+    let file = path.trim()
+    if file.len() == 0 {
+        fail .Required { message: "config path is empty" }
+    }
+    let exists = try { std.sys.Fs.exists(file)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    if !exists {
+        fail .NotFound { message: "config not found: $file" }
+    }
+    let kind = stat_kind(file)?
+    let base = if kind is std.sys.FileKind.Dir {
+        std.path.join(file, config_file_name())
+    } else {
+        file
+    }
+    let base_dir = std.path.parent(base) catch { std.NotFound {} => "." }
+    let text = read_text(base)?
+    let cfg = parse_config(text)?
+    (cfg, base_dir)
+}
+
+// ---- Validation ----
+
+fn bad_app_id(message: str) -> Error {
+    .Invalid { message: message.clone() }
+}
+
+pub fn validate_app_id(raw: str) -> str fails { Error } {
+    let id = raw.trim()
+    if id.len() == 0 {
+        fail .Required { message: "app id is required (reverse-domain, e.g. br.tec.lew.myapp)" }
+    }
+    if id.len() > 200 {
+        fail bad_app_id("app id too long")
+    }
+    if id.contains("..") || id.contains("/") || id.contains("\\") {
+        fail bad_app_id("app id must not contain path separators")
+    }
+    let labels = id.split(".")
+    if labels.len() < 2 {
+        fail bad_app_id("app id must be reverse-domain notation (e.g. br.tec.lew.myapp)")
+    }
+    for label in labels {
+        if label.len() == 0 {
+            fail bad_app_id("app id must be reverse-domain notation (e.g. br.tec.lew.myapp)")
+        }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if i == 0 {
+                if !(c >= 'a' && c <= 'z') {
+                    fail bad_app_id("app id must be reverse-domain notation (e.g. br.tec.lew.myapp)")
+                }
+            } else if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+                fail bad_app_id("app id must be reverse-domain notation (e.g. br.tec.lew.myapp)")
+            }
+        }
+    }
+    id
+}
+
+priv fn is_reserved_scheme(scheme: str) -> bool {
+    for reserved in ["http", "https", "file", "ftp", "data", "javascript", "about", "blob", "ws", "wss"] {
+        if scheme == reserved {
+            return true
+        }
+    }
+    false
+}
+
+priv fn valid_scheme(scheme: str) -> bool {
+    if scheme.len() == 0 {
+        return false
+    }
+    for i in 0..scheme.len() {
+        let c = scheme.byte(i)
+        if i == 0 {
+            if !(c >= 'a' && c <= 'z') {
+                return false
+            }
+        } else if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+            return false
+        }
+    }
+    true
+}
+
+priv fn normalize_scheme(raw: str) -> str fails { Error } {
+    let scheme = std.text.lower(raw.trim())
+    let stripped = std.text.strip_suffix(scheme, "://") catch { std.NotFound {} => scheme }
+    if stripped.len() == 0 {
+        fail .Required { message: "url: capability is empty" }
+    }
+    if !valid_scheme(stripped) {
+        fail .Invalid { message: "invalid url scheme: \"$raw\"" }
+    }
+    if is_reserved_scheme(stripped) {
+        fail .Invalid { message: "invalid url scheme: reserved scheme \"$stripped\"" }
+    }
+    stripped
+}
+
+pub fn validate_capabilities(move c: Capabilities) -> Capabilities fails { Error } {
+    let url_out: Option<URLCap> = match move c.url {
+        .Some(u) => {
+            if u.schemes.len() == 0 {
+                fail .Required { message: "url: capability is empty" }
+            }
+            let seen: Vec<str> = []
+            let schemes = Vec.with_capacity<str>(u.schemes.len())
+            for raw in u.schemes {
+                let scheme = normalize_scheme(raw)?
+                if seen.contains(scheme) {
+                    fail .Invalid { message: "invalid url scheme: duplicate scheme \"$scheme\"" }
+                }
+                seen.push(scheme.clone())
+                schemes.push(move scheme)
+            }
+            .Some(URLCap { schemes })
+        },
+        .None => .None,
+    }
+    let files_out: Option<FilesCap> = match move c.files {
+        .Some(f) => {
+            if f.types.len() == 0 {
+                fail .Required { message: "files: capability is empty" }
+            }
+            let types = Vec.with_capacity<FileType>(f.types.len())
+            for ft in f.types {
+                let ext_raw = std.text.lower(ft.ext.trim())
+                let ext = std.text.strip_prefix(ext_raw, ".") catch { std.NotFound {} => ext_raw }
+                if ext.len() == 0 || ext.contains("/") || ext.contains("\\") {
+                    fail .Invalid { message: "invalid file type: ext \"${ft.ext}\"" }
+                }
+                let mime = std.text.lower(ft.mime.trim())
+                if mime.len() == 0 || !mime.contains("/") || mime.contains(" ") || mime.contains("\t") {
+                    fail .Invalid { message: "invalid file type: mime \"${ft.mime}\"" }
+                }
+                types.push(FileType { ext: ".$ext", mime })
+            }
+            .Some(FilesCap { types })
+        },
+        .None => .None,
+    }
+    Capabilities { url: url_out, files: files_out, share: c.share }
+}
+
+// ---- Merging and defaults ----
+
+/// Overlay non-empty flags onto a loaded config. Flags win.
+pub fn merge_config(base: Config, overlay: Config) -> Config {
+    let out = base.clone()
+    if overlay.package_id.trim().len() > 0 {
+        out.package_id = overlay.package_id.clone()
+    }
+    if overlay.app_name.trim().len() > 0 {
+        out.app_name = overlay.app_name.clone()
+    }
+    if overlay.version_name.trim().len() > 0 {
+        out.version_name = overlay.version_name.clone()
+    }
+    if overlay.version_code > 0 {
+        out.version_code = overlay.version_code
+    }
+    if overlay.entry.trim().len() > 0 {
+        out.entry = overlay.entry.clone()
+    }
+    if overlay.go_main.trim().len() > 0 {
+        out.go_main = overlay.go_main.clone()
+    }
+    if overlay.icon.trim().len() > 0 {
+        out.icon = overlay.icon.clone()
+    }
+    if overlay.generator.trim().len() > 0 {
+        out.generator = overlay.generator.clone()
+    }
+    if overlay.abis.len() > 0 {
+        out.abis = overlay.abis.clone()
+    }
+    if !overlay.capabilities.empty() {
+        out.capabilities = overlay.capabilities.clone()
+    }
+    out
+}
+
+/// Version identity resolved from git in one app tree.
+@derive(Eq, Show)
+pub struct VersionInfo {
+    pub version: str
+    pub commit: str
+    pub date: str
+}
+
+priv fn git_output(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.sys.Nonzero { .. } => return .None,
+    }
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                return .None
+            }
+            .Some(out.stdout.trim())
+        },
+        _ => .None,
+    }
+}
+
+pub fn resolve_tree_version(dir: str) -> str needs { std.sys.Process } {
+    match git_output(dir, ["describe", "--tags", "--always", "--dirty"]) {
+        .Some(desc) => {
+            if desc.len() == 0 { "devel" } else { desc }
+        },
+        .None => "devel",
+    }
+}
+
+pub fn git_commit_count(dir: str) -> u64 needs { std.sys.Process } {
+    match git_output(dir, ["rev-list", "--count", "HEAD"]) {
+        .Some(out) => std.num.parse_u64(out) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 },
+        .None => 0,
+    }
+}
+
+pub fn android_name(version: str) -> str {
+    let v = version.trim()
+    let stripped = std.text.strip_prefix(v, "v") catch { std.NotFound {} => v }
+    if stripped.len() == 0 || stripped == "devel" || stripped == "(devel)" {
+        return "0.0.0-devel"
+    }
+    let out = std.text.with_capacity(stripped.len())
+    for c in stripped.chars() {
+        let keep = c < 128 && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')
+        if keep {
+            std.text.push_scalar(mut out, c)
+        } else {
+            std.text.push_byte(mut out, '-')
+        }
+    }
+    out
+}
+
+pub fn version_info(dir: str) -> VersionInfo needs { std.sys.Process } {
+    VersionInfo {
+        version: resolve_tree_version(dir)
+        commit: git_output(dir, ["rev-parse", "HEAD"]) ?? ""
+        date: git_output(dir, ["log", "-1", "--format=%cI"]) ?? ""
+    }
+}
+
+/// Fill defaults, validate identity/capabilities, and resolve version fields.
+pub fn with_defaults(move cfg: Config, dir: str) -> Config needs { std.sys.Process } fails { Error } {
+    cfg.package_id = validate_app_id(cfg.package_id)?
+    cfg.app_name = cfg.app_name.trim()
+    if cfg.app_name.len() == 0 {
+        let parts = cfg.package_id.split(".")
+        cfg.app_name = parts[parts.len() - 1].clone()
+    }
+    if cfg.version_name.trim().len() == 0 || cfg.version_code == 0 {
+        let tree = if cfg.go_main.trim().len() > 0 { cfg.go_main.trim() } else { dir }
+        let vi = version_info(tree)
+        if cfg.version_name.trim().len() == 0 {
+            cfg.version_name = android_name(vi.version)
+        }
+        if cfg.version_code == 0 {
+            let count = git_commit_count(tree)
+            cfg.version_code = if count > 0 { count } else { 1 }
+        }
+    }
+    cfg.version_name = cfg.version_name.trim()
+    cfg.go_main = cfg.go_main.trim()
+    if cfg.go_main.len() == 0 {
+        cfg.go_main = "."
+    }
+    cfg.entry = cfg.entry.trim()
+    cfg.icon = cfg.icon.trim()
+    cfg.capabilities = validate_capabilities(move cfg.capabilities)?
+    cfg
+}
+
+/// Resolve `go_main` to an absolute directory, failing when it is missing or not a directory.
+pub fn resolve_go_main(go_main: str, base_dir: str) -> str needs { std.sys.Fs } fails { Error } {
+    let rel = go_main.trim()
+    if rel.len() == 0 {
+        rel = "."
+    }
+    let joined = if std.text.starts_with(rel, "/") { rel } else { std.path.join(base_dir, rel) }
+    let abs = absolute(joined)?
+    let exists = try { std.sys.Fs.exists(abs)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    if !exists {
+        fail .NotFound { message: "go_main: $abs does not exist" }
+    }
+    let kind = stat_kind(abs)?
+    if !(kind is std.sys.FileKind.Dir) {
+        fail .Invalid { message: "go_main must be a directory (main package): $abs" }
+    }
+    abs
+}
+
+pub fn master_path(base_dir: str, icon: str) -> str {
+    let value = icon.trim()
+    if value.len() == 0 || std.text.starts_with(value, "/") || base_dir.trim().len() == 0 {
+        return value
+    }
+    std.path.join(base_dir, value)
+}
+
+pub fn trim_or(value: str, fallback: str) -> str {
+    let out = value.trim()
+    if out.len() == 0 { fallback } else { out }
+}

@@ -1,0 +1,80 @@
+namespace bloody_apps
+
+priv fn sample_capabilities() -> Capabilities {
+    let fields = FilesCap { types: [
+        FileType { ext: ".md", mime: "text/markdown" },
+        FileType { ext: ".pdf", mime: "application/pdf" },
+    ] }
+    Capabilities {
+        url: .Some(URLCap { schemes: ["myapp"] }),
+        files: .Some(fields),
+        share: false,
+    }
+}
+
+test "capabilities android intent filters" {
+    let cap = sample_capabilities()
+    let xml = android_intent_filters(cap)
+    assert xml.contains("android:scheme=\"myapp\"")
+    assert xml.contains("android:mimeType=\"text/markdown\"")
+    assert xml.contains("android:mimeType=\"text/*\"")
+    assert xml.contains("android:mimeType=\"application/pdf\"")
+    assert xml.contains("android:mimeType=\"application/*\"")
+    assert xml.contains("SEND_MULTIPLE")
+}
+
+test "capabilities deduplicate android mimes" {
+    let types = FilesCap { types: [
+        FileType { ext: ".jpg", mime: "image/jpeg" },
+        FileType { ext: ".png", mime: "image/png" },
+    ] }
+    let cap = Capabilities { url: .None, files: .Some(types), share: false }
+    let xml = android_intent_filters(cap)
+    assert xml.contains("android:mimeType=\"image/*\"")
+    assert xml.count("android:mimeType=\"image/*\"") == 1
+}
+
+test "capabilities plist fragments" {
+    let cap = sample_capabilities()
+    let urls = plist_url_types(cap, "br.tec.lew.demo")
+    assert urls.contains("CFBundleURLTypes")
+    assert urls.contains("myapp")
+    let docs = plist_document_types(cap)
+    assert docs.contains("CFBundleDocumentTypes")
+    assert docs.contains("md")
+    assert docs.contains("LSSupportsOpeningDocumentsInPlace")
+    assert docs.contains("UTImportedTypeDeclarations")
+    assert docs.contains("LSHandlerRank")
+    assert docs.contains("net.daringfireball.markdown")
+    assert docs.contains("com.adobe.pdf")
+    assert docs.contains("public.plain-text")
+}
+
+test "capabilities wake scheme and app group" {
+    let cap = sample_capabilities()
+    assert wake_scheme(cap, "br.tec.lew.demo") == "myapp"
+    let none = Capabilities.none()
+    assert wake_scheme(none, "br.tec.lew.inbox") == "eletrocromo-inbox"
+    assert app_group_id("br.tec.lew.inbox") == "group.br.tec.lew.inbox"
+    let files_only = Capabilities { url: .None, files: .Some(FilesCap { types: [FileType { ext: ".txt", mime: "text/plain" }] }), share: false }
+    let url_types = plist_url_types(files_only, "br.tec.lew.inbox")
+    assert url_types.contains("eletrocromo-inbox")
+}
+
+test "capabilities share activation xml" {
+    let xml = share_activation_xml()
+    assert xml.contains("NSExtensionActivationSupportsImageWithMaxCount")
+    assert xml.contains("NSExtensionActivationSupportsFileWithMaxCount")
+}
+
+test "capabilities xml escape" {
+    assert xml_escape("a & <b> \"c\"") == "a &amp; &lt;b&gt; &quot;c&quot;"
+}
+
+test "capabilities uti table" {
+    assert uti_for("image/png") == "public.png"
+    assert uti_for("image/jpeg") == "public.jpeg"
+    assert uti_for("image/*") == "public.image"
+    assert uti_for("text/markdown") == "net.daringfireball.markdown"
+    assert uti_for("application/x-custom") == "public.data"
+}

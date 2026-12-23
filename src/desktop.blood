@@ -1,0 +1,90 @@
+namespace bloody_apps
+
+/// FreeDesktop identity fields for one AppImage entry.
+@derive(Eq, Show)
+pub struct DesktopEntry {
+    pub name: str
+    pub id: str
+    pub version: str
+    pub exec_name: str
+    pub icon_name: str
+}
+
+/// FreeDesktop entry carried inside one Linux AppImage.
+pub fn desktop_file(info: DesktopEntry) -> str {
+    let out = ""
+    std.text.push(mut out, "[Desktop Entry]\n")
+    std.text.push(mut out, "Type=Application\n")
+    std.text.push(mut out, "Version=1.0\n")
+    std.text.push(mut out, "Name=")
+    std.text.push(mut out, desktop_value(info.name))
+    std.text.push(mut out, "\nExec=")
+    std.text.push(mut out, exec_field(info.exec_name))
+    std.text.push(mut out, "\nIcon=")
+    std.text.push(mut out, desktop_value(info.icon_name))
+    std.text.push(mut out, "\nStartupWMClass=")
+    std.text.push(mut out, desktop_value(info.id))
+    std.text.push(mut out, "\nTerminal=false\nCategories=Utility;\n")
+    if info.version.trim().len() > 0 {
+        std.text.push(mut out, "X-Lewkit-Version=")
+        std.text.push(mut out, desktop_value(info.version))
+        std.text.push(mut out, "\n")
+    }
+    out
+}
+
+/// Convenience wrapper for an app config.
+pub fn desktop_for_config(cfg: Config) -> str {
+    desktop_file(DesktopEntry {
+        name: cfg.app_name.clone()
+        id: cfg.package_id.clone()
+        version: cfg.version_name.clone()
+        exec_name: product_name(cfg.package_id, cfg.app_name)
+        icon_name: "icon"
+    })
+}
+
+pub fn desktop_value(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c == '\\' {
+            std.text.push(mut out, "\\\\")
+        } else if c == '\n' {
+            std.text.push(mut out, "\\n")
+        } else if c == '\r' {
+            std.text.push(mut out, "\\r")
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+pub fn exec_field(s: str) -> str {
+    if s.len() == 0 || contains_exec_special(s) {
+        return quote_exec(s)
+    }
+    s.clone()
+}
+
+priv fn contains_exec_special(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '\\' || c == '$' || c == '`' {
+            return true
+        }
+    }
+    false
+}
+
+pub fn quote_exec(path: str) -> str {
+    let out = "\""
+    for c in path.chars() {
+        if c == '\\' || c == '"' || c == '`' || c == '$' {
+            std.text.push(mut out, "\\")
+        }
+        std.text.push_scalar(mut out, c)
+    }
+    std.text.push_byte(mut out, '"')
+    out
+}

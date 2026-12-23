@@ -1,0 +1,114 @@
+namespace bloody_apps
+
+/// One stored ZIP entry.
+@derive(Eq, Show)
+pub struct ZipEntry {
+    pub path: str
+    pub body: Vec<u8>
+}
+
+/// Build a stored (method 0) ZIP archive body from entries, sorted by path.
+pub fn zip_store_bytes(mut files: Vec<ZipEntry>) -> Vec<u8> {
+    sort_zip_entries(mut files)
+    let body = std.bytes.Bytes.new()
+    let records: Vec<ZipCentral> = []
+    for entry in files {
+        let name_bytes = std.bytes.of_str(entry.path)
+        let crc = std.hash.crc32(entry.body.view_of())
+        let size = entry.body.len()
+        let offset = body.len()
+        body.push_u32_le(0x04034b50)
+        body.push_u16_le(20)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u32_le(crc)
+        body.push_u32_le(size.to_u32())
+        body.push_u32_le(size.to_u32())
+        body.push_u16_le(name_bytes.len().to_u16())
+        body.push_u16_le(0)
+        body.push_bytes(name_bytes.view_of())
+        body.push_bytes(entry.body.view_of())
+        records.push(ZipCentral { name: entry.path.clone(), crc, size, offset })
+    }
+    let central_offset = body.len()
+    for rec in records {
+        let name_bytes = std.bytes.of_str(rec.name)
+        body.push_u32_le(0x02014b50)
+        body.push_u16_le(20)
+        body.push_u16_le(20)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u32_le(rec.crc)
+        body.push_u32_le(rec.size.to_u32())
+        body.push_u32_le(rec.size.to_u32())
+        body.push_u16_le(name_bytes.len().to_u16())
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u16_le(0)
+        body.push_u32_le(0)
+        body.push_u32_le(rec.offset.to_u32())
+        body.push_bytes(name_bytes.view_of())
+    }
+    let central_size = body.len() - central_offset
+    let count = records.len()
+    body.push_u32_le(0x06054b50)
+    body.push_u16_le(0)
+    body.push_u16_le(0)
+    body.push_u16_le(count.to_u16())
+    body.push_u16_le(count.to_u16())
+    body.push_u32_le(central_size.to_u32())
+    body.push_u32_le(central_offset.to_u32())
+    body.push_u16_le(0)
+    std.bytes.Bytes.into_vec(move body)
+}
+
+priv struct ZipCentral {
+    name: str
+    crc: u32
+    size: u64
+    offset: u64
+}
+
+priv fn sort_zip_entries(mut files: Vec<ZipEntry>) {
+    let i = 1
+    while i < files.len() {
+        let current = files[i].clone()
+        let j = i
+        while j > 0 {
+            if std.text.cmp(files[j - 1].path, current.path) is std.Ordering.Greater {
+                files[j] = files[j - 1].clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        files[j] = current
+        i += 1
+    }
+}
+
+/// Write a stored ZIP archive to `path`.
+pub fn write_zip(path: str, mut files: Vec<ZipEntry>) -> () needs { std.sys.Fs } fails { Error } {
+    let bytes = zip_store_bytes(mut files)
+    write_bytes(path, bytes)?
+}
+
+/// Recursively read every file under `root` into entries prefixed with `prefix`.
+/// Directory separators in entry names are `/`.
+pub fn collect_zip_files(root: str, prefix: str, mut out: Vec<ZipEntry>) -> () needs { std.sys.Fs } fails { Error } {
+    let entries = list_dir(root)?
+    for entry in entries {
+        let full = std.path.join(root, entry.name)
+        let rel = if prefix.len() == 0 { entry.name.clone() } else { "${prefix}/${entry.name}" }
+        if entry.kind is std.sys.FileKind.Dir {
+            collect_zip_files(full, rel, mut out)?
+        } else {
+            out.push(ZipEntry { path: rel, body: read_bytes(full)? })
+        }
+    }
+}

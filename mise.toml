@@ -1,0 +1,27 @@
+[tools]
+"github:anomalyco/blood" = "0.0.19"
+"conda:clang" = "23.1.7"
+
+[tasks.check]
+description = "Typecheck and ownership-check the package"
+run = "blood check"
+
+[tasks.test]
+description = "Run the native test suite (release mode avoids the conda clang dev-TLS link issue)"
+run = "blood test --release"
+
+[tasks.lint]
+description = "Soundness, style, and dead-code lints"
+run = "blood lint"
+
+[tasks.build]
+description = "Build the bloody-apps CLI"
+run = "blood build -o dist/bloody-apps"
+
+[tasks.ci]
+description = "Check, test, and lint"
+run = ["blood check", "blood test --release", "blood lint"]
+
+[tasks.examples]
+description = "Lock and check every example Blood app"
+run = "for d in examples/app/*/; do (cd \"$d\" && blood pkg lock && blood check) || exit 1; done"

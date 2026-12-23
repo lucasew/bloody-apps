@@ -1,0 +1,29 @@
+// Basic: a minimal native Blood window.
+// Port of lewkit's examples/app/basic (one-line web handler) to pkg/ui.
+namespace examples_basic
+
+@derive(Copy) pub struct State {}
+
+@derive(Copy, Eq) pub enum Msg { Quit }
+
+fn draw(_s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    v.col("root", ui.Box { gap: 8.0, style: root }) { mut v =>
+        v.key(.Escape, ui.Mods {}, Msg.Quit)
+        v.text("title", "Basic", title)
+        v.text("message", "it works!", ui.StyleId.none())
+    }
+}
+
+fn on(mut _s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Quit => cmds.quit()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Basic", 420.0, 200.0, State {}, draw, on)
+    }
+}

@@ -1,0 +1,66 @@
+// Tasks: three progress bars advanced on a timer.
+// Inspired by lewkit's examples/app/tasks to a native Blood UI app.
+namespace examples_tasks
+
+const LABELS: [str; 3] = ["Download", "Compile", "Package"]
+
+@derive(Copy, Eq) pub enum Msg { Run, Reset, Step }
+
+@derive(Copy) pub struct State {
+    progress: [f32; 3] = [0.0, 0.0, 0.0]
+    running: bool = false
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0, disabled: s.running }
+    v.col("root", ui.Box { gap: 14.0, style: root, w: .Fill }) { mut v =>
+        v.text("title", "Tasks", title)
+        for i in 0..3u64 {
+            v.col("task-${i}", ui.Box { gap: 6.0 }) { mut v =>
+                v.text("label-${i}", LABELS[i], ui.StyleId.none())
+                ui.kit.progress_bar(mut v, "bar-${i}", s.progress[i], 0.0, .Dark)
+            }
+        }
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "run", "Run", btn, .Dark, Msg.Run)
+            ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }, .Dark, Msg.Reset)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Run => {
+            if !s.running {
+                s.running = true
+                cmds.send(Msg.Step)
+            }
+        }
+        Msg.Reset => {
+            s.running = false
+            s.progress = [0.0, 0.0, 0.0]
+        }
+        Msg.Step => {
+            let done = true
+            for i in 0..3u64 {
+                if s.progress[i] < 1.0 {
+                    s.progress[i] = std.num.min<f32>(1.0, s.progress[i] + 0.06)
+                }
+                if s.progress[i] < 1.0 { done = false }
+            }
+            if done {
+                s.running = false
+            } else if s.running {
+                cmds.after(std.time.millis(120), Msg.Step)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Tasks", 520.0, 360.0, State {}, draw, on)
+    }
+}

@@ -1,0 +1,305 @@
+namespace bloody_apps
+
+/// Prepare a destination directory: error when non-empty without force,
+/// wipe contents with force, create missing directories.
+pub fn prepare_out_dir(out_dir: str, force: bool) -> str needs { std.sys.Fs } fails { Error } {
+    let raw = out_dir.trim()
+    if raw.len() == 0 {
+        fail .Required { message: "out dir is required" }
+    }
+    let out = absolute(raw)?
+    let present = exists(out)?
+    if !present {
+        make_dir_all(out)?
+        return out
+    }
+    if !(stat_kind(out)? is std.sys.FileKind.Dir) {
+        fail .Invalid { message: "out path exists and is not a directory: $out" }
+    }
+    let entries = list_dir(out)?
+    if entries.len() == 0 {
+        return out
+    }
+    if !force {
+        fail .AlreadyExists { message: "out dir is not empty (use --force): $out" }
+    }
+    for entry in entries {
+        remove_tree(std.path.join(out, entry.name))?
+    }
+    out
+}
+
+/// Write the resolved config as the canonical `eletrocromo.json`.
+pub fn write_host_json(out: str, raw: str) -> () needs { std.sys.Fs } fails { Error } {
+    write_text(std.path.join(out, config_file_name()), raw)?
+}
+
+pub fn json_escape(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c == '"' {
+            std.text.push(mut out, "\\\"")
+        } else if c == '\\' {
+            std.text.push(mut out, "\\\\")
+        } else if c == '\n' {
+            std.text.push(mut out, "\\n")
+        } else if c == '\r' {
+            std.text.push(mut out, "\\r")
+        } else if c == '\t' {
+            std.text.push(mut out, "\\t")
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+priv fn json_string(s: str) -> str {
+    let out = "\""
+    std.text.push(mut out, json_escape(s))
+    std.text.push_byte(mut out, '"')
+    out
+}
+
+priv fn capabilities_json(c: Capabilities) -> str {
+    let out = "{\n"
+    let first = true
+    match c.url {
+        .Some(u) => {
+            if !first { std.text.push(mut out, ",\n") }
+            first = false
+            std.text.push(mut out, "    \"url\": {\n      \"schemes\": [\n")
+            let i: u64 = 0
+            for scheme in u.schemes {
+                if i > 0 { std.text.push(mut out, ",\n") }
+                std.text.push(mut out, "        ")
+                std.text.push(mut out, json_string(scheme))
+                i += 1
+            }
+            if i > 0 { std.text.push(mut out, "\n") }
+            std.text.push(mut out, "      ]\n    }")
+        },
+        .None => {},
+    }
+    match c.files {
+        .Some(f) => {
+            if !first { std.text.push(mut out, ",\n") }
+            first = false
+            std.text.push(mut out, "    \"files\": {\n      \"types\": [\n")
+            let i: u64 = 0
+            for ft in f.types {
+                if i > 0 { std.text.push(mut out, ",\n") }
+                std.text.push(mut out, "        {\n")
+                std.text.push(mut out, "          \"ext\": ")
+                std.text.push(mut out, json_string(ft.ext))
+                std.text.push(mut out, ",\n          \"mime\": ")
+                std.text.push(mut out, json_string(ft.mime))
+                std.text.push(mut out, "\n        }")
+                i += 1
+            }
+            if i > 0 { std.text.push(mut out, "\n") }
+            std.text.push(mut out, "      ]\n    }")
+        },
+        .None => {},
+    }
+    if c.share {
+        if !first { std.text.push(mut out, ",\n") }
+        first = false
+        std.text.push(mut out, "    \"share\": {}")
+    }
+    if !first { std.text.push(mut out, "\n") }
+    std.text.push(mut out, "  }")
+    out
+}
+
+/// Canonical `eletrocromo.json` for an app project.
+pub fn encode_host_config_json(cfg: Config, generator: str) -> str {
+    let out = "{\n"
+    std.text.push(mut out, "  \"schema_version\": 1,\n")
+    std.text.push(mut out, "  \"package_id\": ")
+    std.text.push(mut out, json_string(cfg.package_id))
+    std.text.push(mut out, ",\n  \"app_name\": ")
+    std.text.push(mut out, json_string(cfg.app_name))
+    std.text.push(mut out, ",\n  \"version_name\": ")
+    std.text.push(mut out, json_string(cfg.version_name))
+    std.text.push(mut out, ",\n  \"version_code\": ${cfg.version_code},\n")
+    std.text.push(mut out, "  \"go_main\": ")
+    std.text.push(mut out, json_string(cfg.go_main))
+    std.text.push(mut out, ",\n")
+    if cfg.icon.trim().len() > 0 {
+        std.text.push(mut out, "  \"icon\": ")
+        std.text.push(mut out, json_string(cfg.icon))
+        std.text.push(mut out, ",\n")
+    }
+    std.text.push(mut out, "  \"generator\": ")
+    std.text.push(mut out, json_string(generator))
+    if !cfg.capabilities.empty() {
+        std.text.push(mut out, ",\n  \"capabilities\": ")
+        std.text.push(mut out, capabilities_json(cfg.capabilities))
+    }
+    std.text.push(mut out, "\n}\n")
+    out
+}
+
+/// Create a new native Blood UI app project under `path`.
+pub fn new_app(path: str, cfg: Config, force: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let out = prepare_out_dir(path, force)?
+    let data = render_data(resolved.clone())
+    for entry in app_templates() {
+        let rendered = render_file(entry.path, entry.body, data)?
+        let dest_rel = rendered.0
+        if dest_rel == "gitignore" {
+            dest_rel = ".gitignore"
+        }
+        let body = rendered.1
+        write_text(std.path.join(out, dest_rel), body)?
+    }
+    let raw = encode_host_config_json(resolved, "bloody-apps new")
+    write_host_json(out, raw)?
+    out
+}
+
+pub fn mac_info_plist(cfg: Config) -> str {
+    let product = product_name(cfg.package_id, cfg.app_name)
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    std.text.push(mut out, "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+    std.text.push(mut out, "<plist version=\"1.0\">\n<dict>\n")
+    std.text.push(mut out, "\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleDisplayName</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.app_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleExecutable</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(product))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleIconFile</key>\n\t<string>AppIcon</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleIconName</key>\n\t<string>AppIcon</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleIdentifier</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.package_id))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleName</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.app_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleShortVersionString</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.version_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleVersion</key>\n\t<string>${cfg.version_code}</string>\n")
+    std.text.push(mut out, "\t<key>LSMinimumSystemVersion</key>\n\t<string>15.0</string>\n")
+    std.text.push(mut out, "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n")
+    std.text.push(mut out, "\t<key>NSSupportsAutomaticGraphicsSwitching</key>\n\t<true/>\n")
+    std.text.push(mut out, "</dict>\n</plist>\n")
+    out
+}
+
+pub fn ios_info_plist(cfg: Config) -> str {
+    let product = product_name(cfg.package_id, cfg.app_name)
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    std.text.push(mut out, "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+    std.text.push(mut out, "<plist version=\"1.0\">\n<dict>\n")
+    std.text.push(mut out, "\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleDisplayName</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.app_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleExecutable</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(product))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleIdentifier</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.package_id))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleName</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.app_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleShortVersionString</key>\n\t<string>")
+    std.text.push(mut out, xml_escape(cfg.version_name))
+    std.text.push(mut out, "</string>\n")
+    std.text.push(mut out, "\t<key>CFBundleVersion</key>\n\t<string>${cfg.version_code}</string>\n")
+    std.text.push(mut out, "\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n")
+    std.text.push(mut out, "\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n")
+    std.text.push(mut out, "\t<key>UISupportedInterfaceOrientations</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationPortrait</string>\n\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n\t</array>\n")
+    std.text.push(mut out, "\t<key>UISupportedInterfaceOrientations~ipad</key>\n\t<array>\n\t\t<string>UIInterfaceOrientationPortrait</string>\n\t\t<string>UIInterfaceOrientationPortraitUpsideDown</string>\n\t\t<string>UIInterfaceOrientationLandscapeLeft</string>\n\t\t<string>UIInterfaceOrientationLandscapeRight</string>\n\t</array>\n")
+    std.text.push(mut out, "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n")
+    std.text.push(mut out, plist_url_types(cfg.capabilities, cfg.package_id))
+    std.text.push(mut out, plist_document_types(cfg.capabilities))
+    std.text.push(mut out, "</dict>\n</plist>\n")
+    out
+}
+
+pub fn android_manifest(cfg: Config) -> str {
+    let lib_stem = package_name(cfg.package_id, cfg.app_name)
+    let out = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+    std.text.push(mut out, "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"")
+    std.text.push(mut out, xml_escape(cfg.package_id))
+    std.text.push(mut out, "\" android:versionCode=\"${cfg.version_code}\" android:versionName=\"")
+    std.text.push(mut out, xml_escape(cfg.version_name))
+    std.text.push(mut out, "\">\n")
+    std.text.push(mut out, "    <uses-sdk android:minSdkVersion=\"28\" android:targetSdkVersion=\"35\" />\n")
+    std.text.push(mut out, "    <uses-permission android:name=\"android.permission.INTERNET\" />\n")
+    std.text.push(mut out, "    <application android:label=\"")
+    std.text.push(mut out, xml_escape(cfg.app_name))
+    std.text.push(mut out, "\" android:hasCode=\"false\" android:debuggable=\"true\">\n")
+    std.text.push(mut out, "        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\" android:configChanges=\"orientation|screenSize|keyboardHidden|uiMode|fontScale\">\n")
+    std.text.push(mut out, "            <meta-data android:name=\"android.app.lib_name\" android:value=\"")
+    std.text.push(mut out, xml_escape(lib_stem))
+    std.text.push(mut out, "\" />\n")
+    std.text.push(mut out, "            <intent-filter>\n")
+    std.text.push(mut out, "                <action android:name=\"android.intent.action.MAIN\" />\n")
+    std.text.push(mut out, "                <category android:name=\"android.intent.category.LAUNCHER\" />\n")
+    std.text.push(mut out, "            </intent-filter>\n")
+    std.text.push(mut out, android_intent_filters(cfg.capabilities))
+    std.text.push(mut out, "        </activity>\n")
+    std.text.push(mut out, "    </application>\n</manifest>\n")
+    out
+}
+
+fn ios_project_yml(cfg: Config) -> str {
+    let product = product_name(cfg.package_id, cfg.app_name)
+    let out = "name: ${product}\noptions:\n  deploymentTarget:\n    iOS: \"17.0\"\n  createIntermediateGroups: true\nsettings:\n  base:\n    IPHONEOS_DEPLOYMENT_TARGET: \"17.0\"\n    SWIFT_VERSION: \"5.0\"\n    GENERATE_INFOPLIST_FILE: NO\n    INFOPLIST_FILE: Info.plist\n    TARGETED_DEVICE_FAMILY: \"1,2\"\n    CODE_SIGN_IDENTITY: \"-\"\n    CODE_SIGNING_REQUIRED: NO\n    CODE_SIGNING_ALLOWED: YES\n    AD_HOC_CODE_SIGNING_ALLOWED: YES\n    ENABLE_BITCODE: NO\n    ENABLE_DEBUG_DYLIB: NO\n    LIBRARY_SEARCH_PATHS: $(inherited) $(PROJECT_DIR)/lib\n    HEADER_SEARCH_PATHS: $(inherited) $(PROJECT_DIR)/lib\n    OTHER_LDFLAGS: $(inherited) -lBloodApp -lresolv -framework CoreFoundation -framework Security -framework Metal -framework QuartzCore -framework UIKit -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework CoreVideo -framework IOSurface\ntargets:\n  ${product}:\n    type: application\n    platform: iOS\n    sources:\n      - path: Sources\n    settings:\n      base:\n        PRODUCT_BUNDLE_IDENTIFIER: ${cfg.package_id}\n        PRODUCT_NAME: ${product}\n        MARKETING_VERSION: \"${cfg.version_name}\"\n        CURRENT_PROJECT_VERSION: \"${cfg.version_code}\"\n        INFOPLIST_KEY_CFBundleDisplayName: \"${xml_escape(cfg.app_name)}\"\n        INFOPLIST_KEY_LSRequiresIPhoneOS: YES\n"
+    out
+}
+
+/// Scaffold a macOS .app bundle directory (Info.plist and Resources) for a Blood binary.
+pub fn create_mac(cfg: Config, out_dir: str, force: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let out = prepare_out_dir(out_dir, force)?
+    write_text(std.path.join(out, "Contents/Info.plist"), mac_info_plist(resolved))?
+    make_dir_all(std.path.join(out, "Contents/MacOS"))?
+    make_dir_all(std.path.join(out, "Contents/Resources"))?
+    out
+}
+
+/// Scaffold an iOS XcodeGen host project that links a Blood static library.
+pub fn create_ios(cfg: Config, out_dir: str, force: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let out = prepare_out_dir(out_dir, force)?
+    write_text(std.path.join(out, "Info.plist"), ios_info_plist(resolved))?
+    write_text(std.path.join(out, "project.yml"), ios_project_yml(resolved))?
+    make_dir_all(std.path.join(out, "Sources"))?
+    make_dir_all(std.path.join(out, "lib"))?
+    let readme = "# ${resolved.app_name} (Blood iOS host)\n\n1. Build the Blood static library:\n\n   blood build --release --emit staticlib --target ios-arm64 --emit-header lib/BloodApp.h -o lib/libBloodApp.a\n\n2. Copy host adapters from the Blood checkout into Sources/:\n   pkg/ui/ios/BloodViewController.{h,m}, pkg/ui/mac/metal_mac.m, and their headers.\n\n3. Generate and build the Xcode project:\n\n   xcodegen generate\n   xcodebuild -project ${product_name(resolved.package_id, resolved.app_name)}.xcodeproj -scheme ${product_name(resolved.package_id, resolved.app_name)} -sdk iphoneos -configuration Release\n\n4. Pack the resulting .app into an .ipa with `bloody-apps build ios --dir . --app <path>.app`.\n"
+    write_text(std.path.join(out, "README.md"), readme)?
+    out
+}
+
+/// Scaffold an Android NativeActivity host project and manifest.
+pub fn create_android(cfg: Config, out_dir: str, force: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let out = prepare_out_dir(out_dir, force)?
+    write_text(std.path.join(out, "AndroidManifest.xml"), android_manifest(resolved))?
+    let readme = "# ${resolved.app_name} (Blood Android host)\n\nThe manifest declares a code-less NativeActivity that loads lib${package_name(resolved.package_id, resolved.app_name)}.so (ANativeActivity_onCreate).\n\nBuild and pack an APK with:\n\n  bloody-apps build android --dir . --lib <path>/lib${package_name(resolved.package_id, resolved.app_name)}.so\n\n`build android` asks Blood for an android-arm64 cdylib and uses Android SDK build-tools (aapt2) plus the zip tool.\nSet ANDROID_HOME or ANDROID_SDK_ROOT, and ANDROID_NDK_HOME for the Blood cross-compile.\n"
+    write_text(std.path.join(out, "README.md"), readme)?
+    out
+}
+
+/// Dispatch a create request by host name: mac, ios, or android/apk.
+pub fn scaffold(host: str, cfg: Config, out_dir: str, force: bool) -> str needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    match host.trim() {
+        "mac" | "macos" => create_mac(cfg, out_dir, force)?,
+        "ios" => create_ios(cfg, out_dir, force)?,
+        "android" | "apk" => create_android(cfg, out_dir, force)?,
+        other => fail .Unsupported { message: "unknown host: $other (use mac, ios, or android)" },
+    }
+}

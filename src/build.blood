@@ -1,0 +1,485 @@
+namespace bloody_apps
+
+/// Options shared by the build/package subcommands.
+@derive(Eq, Show)
+pub struct BuildOptions {
+    pub release: bool
+    pub binary: str
+    pub app: str
+    pub lib: str
+    pub out: str
+}
+
+pub fn BuildOptions.default() -> BuildOptions {
+    BuildOptions { release: true, binary: "", app: "", lib: "", out: "" }
+}
+
+priv fn run_process(program: str, args: Vec<str>, cwd: str) -> std.sys.Output needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    if cwd.len() > 0 {
+        std.sys.in_dir(mut cmd, cwd)
+    }
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { kind, path } => fail error_io(kind, path),
+    }
+}
+
+priv fn require_success(out: std.sys.Output, label: str) -> () fails { Error } {
+    match out.status {
+        .Code { code } => {
+            if code != 0 {
+                fail .Io { message: "${label} failed: ${out.stderr.trim()}" }
+            }
+        },
+        _ => fail .Io { message: "$label exited abnormally" },
+    }
+}
+
+pub fn command_exists(program: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("which")
+    std.sys.arg(mut cmd, program)
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+fn blood_executable() -> str needs { std.sys.Env } {
+    std.sys.Env.var("BLOOD") ?? "blood"
+}
+
+pub fn host_arch() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("uname")
+    std.sys.arg(mut cmd, "-m")
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return "amd64" }
+    match out.status {
+        .Code { code } => if code != 0 { return "amd64" },
+        _ => return "amd64",
+    }
+    let raw = out.stdout.trim()
+    match raw {
+        "x86_64" | "amd64" => "amd64",
+        "aarch64" | "arm64" => "arm64",
+        _ => raw.clone(),
+    }
+}
+
+priv fn build_blood_binary(project_dir: str, out_bin: str, release: bool, extra: Vec<str>) -> () needs { std.sys.Host } fails { Error } {
+    let parent = std.path.parent(out_bin) ?? ""
+    if parent.len() > 0 {
+        make_dir_all(parent)?
+    }
+    let args: Vec<str> = ["build"]
+    if release {
+        args.push("--release")
+    }
+    for item in extra {
+        args.push(item.clone())
+    }
+    args.push("-o")
+    args.push(out_bin.clone())
+    let out = run_process(blood_executable(), args, project_dir)?
+    require_success(out, "blood build")?
+}
+
+pub fn default_artifact_path(base: str, cfg: Config, target: str, arch: str) -> str {
+    let product = product_name(cfg.package_id, cfg.app_name)
+    if target == "macos" || target == "darwin" {
+        return std.path.join(std.path.join(base, "dist"), "${product}.app")
+    }
+    if target == "ios" {
+        return std.path.join(std.path.join(base, "dist"), "${product}_ios_${arch}.ipa")
+    }
+    if target == "android" || target == "apk" {
+        return std.path.join(std.path.join(base, "dist"), "${product}_android_${arch}.apk")
+    }
+    if target == "windows" {
+        return std.path.join(std.path.join(base, "dist"), "${product}_windows_${arch}.exe")
+    }
+    std.path.join(std.path.join(base, "dist"), "${product}_linux_${arch}.AppImage")
+}
+
+priv fn project_dir(cfg: Config, base: str) -> str needs { std.sys.Fs } fails { Error } {
+    let gm = cfg.go_main.trim()
+    if gm.len() == 0 {
+        return absolute(base)?
+    }
+    resolve_go_main(gm, base)?
+}
+
+priv fn resolve_binary(cfg: Config, base: str, opts: BuildOptions, target: str, out_bin: str, extra: Vec<str>) -> str needs { std.sys.Host } fails { Error } {
+    if opts.binary.trim().len() > 0 {
+        let binary = absolute(opts.binary)?
+        if !exists(binary)? {
+            fail .NotFound { message: "binary not found: $binary" }
+        }
+        return binary
+    }
+    if target == "macos" && !std.os.macos() {
+        fail .Unsupported { message: "build macos needs macOS or --binary PATH (Blood cross-compiling to darwin requires an Apple SDK)" }
+    }
+    if target == "windows" && !std.os.windows() {
+        fail .Unsupported { message: "build windows needs Windows or --binary PATH (Blood cross-compiling to windows needs the MSVC/lld-link toolchain)" }
+    }
+    let project = project_dir(cfg, base)?
+    build_blood_binary(project, out_bin, opts.release, extra)?
+    out_bin.clone()
+}
+
+/// Build a Blood app and package it as a Linux AppImage trailer executable.
+pub fn build_linux(cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let out = if opts.out.trim().len() > 0 {
+        absolute(opts.out)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "linux", arch))?
+    }
+    let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
+    let work_bin = std.path.join(build_dir, "${package_name(resolved.package_id, resolved.app_name)}-linux")
+    let binary = resolve_binary(resolved, base, opts, "linux", work_bin, [])?
+    let parent = std.path.parent(out) ?? ""
+    if parent.len() > 0 {
+        make_dir_all(parent)?
+    }
+    if exists(out)? {
+        remove_tree(out)?
+    }
+    if out != binary {
+        try { std.sys.Fs.copy_file(binary, out)? } catch {
+            std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+        }
+    }
+    let icon_bytes: Vec<u8> = if resolved.icon.trim().len() > 0 {
+        let icon_path = absolute(master_path(base, resolved.icon))?
+        if exists(icon_path)? { read_bytes(icon_path)? } else { [] }
+    } else {
+        []
+    }
+    let files = linux_trailer_files(resolved, icon_bytes)
+    append_trailer(out, mut files)?
+    out
+}
+
+/// Assemble a macOS .app bundle around a Blood binary.
+pub fn build_macos(cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let product = product_name(resolved.package_id, resolved.app_name)
+    let out = if opts.out.trim().len() > 0 {
+        absolute(opts.out)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "macos", arch))?
+    }
+    let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
+    let work_bin = std.path.join(build_dir, "${package_name(resolved.package_id, resolved.app_name)}-macos")
+    let binary = resolve_binary(resolved, base, opts, "macos", work_bin, [])?
+    let app = prepare_out_dir(out, true)?
+    let macos_dir = std.path.join(app, "Contents/MacOS")
+    let resources = std.path.join(app, "Contents/Resources")
+    make_dir_all(macos_dir)?
+    make_dir_all(resources)?
+    write_text(std.path.join(app, "Contents/Info.plist"), mac_info_plist(resolved))?
+    let dest_bin = std.path.join(macos_dir, product)
+    try { std.sys.Fs.copy_file(binary, dest_bin)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    if resolved.icon.trim().len() > 0 {
+        let icon_src = absolute(master_path(base, resolved.icon))?
+        if exists(icon_src)? {
+            if std.text.ends_with(icon_src, ".icns") {
+                try { std.sys.Fs.copy_file(icon_src, std.path.join(resources, "AppIcon.icns"))? } catch {
+                    std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+                }
+            } else if std.text.ends_with(icon_src, ".png") {
+                try { std.sys.Fs.copy_file(icon_src, std.path.join(resources, "AppIcon.png"))? } catch {
+                    std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+                }
+            }
+        }
+    }
+    if std.os.macos() && command_exists("codesign") {
+        let signed = run_process("codesign", ["--force", "--sign", "-", "--identifier", resolved.package_id.clone(), app.clone()], "")?
+        require_success(signed, "codesign")?
+    }
+    app
+}
+
+/// Pack an existing .app bundle directory into an .ipa (Payload/<name>.app).
+pub fn package_ipa(app_dir: str, out_ipa: str) -> str needs { std.sys.Fs } fails { Error } {
+    let app = absolute(app_dir)?
+    if !exists(app)? {
+        fail .NotFound { message: "app bundle not found: $app" }
+    }
+    if !(stat_kind(app)? is std.sys.FileKind.Dir) {
+        fail .Invalid { message: "app path is not a directory: $app" }
+    }
+    let out = absolute(out_ipa)?
+    let payload = "Payload/${file_base(app)}"
+    let files: Vec<ZipEntry> = []
+    collect_zip_files(app, payload, mut files)?
+    write_zip(out, mut files)?
+    out
+}
+
+/// Build a Blood static library and Xcode project, or unpack an existing .app into an .ipa.
+pub fn build_ios(cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let product = product_name(resolved.package_id, resolved.app_name)
+    let out = if opts.out.trim().len() > 0 {
+        absolute(opts.out)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "ios", arch))?
+    }
+    if opts.app.trim().len() > 0 {
+        return package_ipa(opts.app, out)?
+    }
+    if !std.os.macos() {
+        fail .Unsupported { message: "build ios requires macOS with Xcode, or pass --app PATH to package an existing .app into .ipa" }
+    }
+    if !command_exists("xcodegen") {
+        fail .NotFound { message: "xcodegen not found; install xcodegen to build the iOS host" }
+    }
+    if !command_exists("xcodebuild") {
+        fail .NotFound { message: "xcodebuild not found; install Xcode" }
+    }
+    let work = std.path.join(std.path.join(base, "dist"), "ios-host")
+    let host = create_ios(resolved, work, true)?
+    let project = project_dir(resolved, base)?
+    let lib = std.path.join(host, "lib/libBloodApp.a")
+    let header = std.path.join(host, "lib/BloodApp.h")
+    build_blood_binary(project, lib, opts.release, ["--emit", "staticlib", "--target", "ios-arm64", "--emit-header", header])?
+    let gen = run_process("xcodegen", ["generate"], host)?
+    require_success(gen, "xcodegen generate")?
+    let build_out = std.path.join(host, "out")
+    make_dir_all(build_out)?
+    let built = run_process("xcodebuild", [
+        "-project", "${product}.xcodeproj",
+        "-scheme", product.clone(),
+        "-configuration", "Release",
+        "-sdk", "iphoneos",
+        "CONFIGURATION_BUILD_DIR=${build_out}",
+        "CODE_SIGNING_ALLOWED=NO",
+    ], host)?
+    require_success(built, "xcodebuild")?
+    let app = std.path.join(build_out, "${product}.app")
+    package_ipa(app, out)?
+}
+
+pub fn exists_quiet(path: str) -> bool needs { std.sys.Fs } {
+    try { exists(path)? } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => false,
+    }
+}
+
+priv fn list_entries_quiet(path: str) -> Option<Vec<std.sys.DirEntry>> needs { std.sys.Fs } {
+    try { .Some(list_dir(path)?) } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => .None,
+    }
+}
+
+pub fn find_versioned_dir(root: str, subdir: str) -> Option<str> needs { std.sys.Fs } {
+    if !exists_quiet(root) {
+        return .None
+    }
+    let entries = match list_entries_quiet(root) { .Some(v) => v, .None => return .None }
+    let versions: Vec<str> = []
+    for entry in entries {
+        if entry.kind is std.sys.FileKind.Dir {
+            versions.push(entry.name.clone())
+        }
+    }
+    let i = versions.len()
+    while i > 0 {
+        i -= 1
+        let version_dir = std.path.join(root, versions[i])
+        let candidate = std.path.join(version_dir, subdir)
+        if exists_quiet(candidate) {
+            return .Some(version_dir)
+        }
+    }
+    .None
+}
+
+pub fn find_android_home() -> Option<str> needs { std.sys.Host } {
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if std.sys.Env.var(var) is .Some(value) {
+            if value.trim().len() > 0 {
+                return .Some(value.trim().clone())
+            }
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let mise = std.path.join(home, ".local/share/mise/installs/android-sdk")
+        if exists_quiet(mise) {
+            let entries = match list_entries_quiet(mise) { .Some(v) => v, .None => return .None }
+            let i = entries.len()
+            while i > 0 {
+                i -= 1
+                let candidate = std.path.join(mise, entries[i].name)
+                if exists_quiet(std.path.join(candidate, "build-tools")) {
+                    return .Some(candidate)
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn find_android_aapt2() -> Option<str> needs { std.sys.Host } {
+    let home = match find_android_home() { .Some(v) => v, .None => return .None }
+    let build_tools = match find_versioned_dir(std.path.join(home, "build-tools"), ".") { .Some(v) => v, .None => return .None }
+    let candidate = std.path.join(build_tools, "aapt2")
+    if exists_quiet(candidate) {
+        return .Some(candidate)
+    }
+    .None
+}
+
+pub fn find_android_jar() -> Option<str> needs { std.sys.Host } {
+    let home = match find_android_home() { .Some(v) => v, .None => return .None }
+    let platforms = match find_versioned_dir(std.path.join(home, "platforms"), "android.jar") { .Some(v) => v, .None => return .None }
+    let candidate = std.path.join(platforms, "android.jar")
+    if exists_quiet(candidate) {
+        return .Some(candidate)
+    }
+    .None
+}
+
+pub fn find_android_zipalign() -> Option<str> needs { std.sys.Host } {
+    let home = match find_android_home() { .Some(v) => v, .None => return .None }
+    let build_tools = match find_versioned_dir(std.path.join(home, "build-tools"), ".") { .Some(v) => v, .None => return .None }
+    let candidate = std.path.join(build_tools, "zipalign")
+    if exists_quiet(candidate) {
+        return .Some(candidate)
+    }
+    .None
+}
+/// Assemble an Android NativeActivity APK from a prebuilt native library and the aapt2 SDK tools.
+pub fn package_android(cfg: Config, base: str, lib_path: str, out_apk: str) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let stem = package_name(resolved.package_id, resolved.app_name)
+    let lib = absolute(lib_path)?
+    if !exists(lib)? {
+        fail .NotFound { message: "native library not found: $lib" }
+    }
+    let aapt2 = find_android_aapt2() ?? fail .NotFound { message: "aapt2 not found; install Android SDK build-tools and set ANDROID_HOME/ANDROID_SDK_ROOT" }
+    let jar = find_android_jar() ?? fail .NotFound { message: "android.jar not found; install an Android SDK platform and set ANDROID_HOME/ANDROID_SDK_ROOT" }
+    if !command_exists("zip") {
+        fail .NotFound { message: "zip command not found; install Info-ZIP zip" }
+    }
+    let out = if out_apk.trim().len() > 0 {
+        absolute(out_apk)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "android", arch))?
+    }
+    let work = std.path.join(std.path.join(base, "dist"), ".android-build")
+    let workspace = prepare_out_dir(work, true)?
+    let manifest = std.path.join(workspace, "AndroidManifest.xml")
+    write_text(manifest, android_manifest(resolved))?
+    let base_apk = std.path.join(workspace, "base.apk")
+    let linked = run_process(aapt2, [
+        "link",
+        "-o", base_apk.clone(),
+        "--manifest", manifest,
+        "-I", jar,
+        "--min-sdk-version", "28",
+        "--target-sdk-version", "35",
+    ], workspace)?
+    require_success(linked, "aapt2 link")?
+    let lib_dir = std.path.join(workspace, "lib/arm64-v8a")
+    make_dir_all(lib_dir)?
+    try { std.sys.Fs.copy_file(lib, std.path.join(lib_dir, "lib${stem}.so"))? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    let parent = std.path.parent(out) ?? ""
+    if parent.len() > 0 {
+        make_dir_all(parent)?
+    }
+    if exists(out)? {
+        remove_tree(out)?
+    }
+    try { std.sys.Fs.copy_file(base_apk, out)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    let packed = run_process("zip", ["-q", "-r", out.clone(), "lib"], workspace)?
+    require_success(packed, "zip")?
+    if find_android_zipalign() is .Some(zipalign) {
+        let aligned = "${out}.aligned"
+        if exists(aligned)? { remove_tree(aligned)? }
+        let align = run_process(zipalign, ["-f", "4", out.clone(), aligned.clone()], "")?
+        require_success(align, "zipalign")?
+        let raw = read_bytes(aligned)?
+        write_bytes(out, raw)?
+        remove_tree(aligned)?
+    }
+    // Keep dist clean: remove the temporary workspace after a successful package.
+    remove_tree(workspace)?
+    out
+}
+
+/// Build a Blood Android cdylib (or use --lib) and assemble an APK.
+pub fn build_android(cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let out = if opts.out.trim().len() > 0 {
+        absolute(opts.out)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "android", arch))?
+    }
+    let mut_opts = opts
+    if mut_opts.lib.trim().len() > 0 {
+        return package_android(resolved, base, mut_opts.lib, out)?
+    }
+    let stem = package_name(resolved.package_id, resolved.app_name)
+    let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
+    make_dir_all(build_dir)?
+    let lib = std.path.join(build_dir, "android-arm64/lib${stem}.so")
+    let project = project_dir(resolved, base)?
+    build_blood_binary(project, lib, mut_opts.release, ["--emit", "cdylib", "--target", "android-arm64"])?
+    package_android(resolved, base, lib, out)?
+}
+
+/// Copy a Blood Windows GUI/binary to the output .exe path.
+pub fn build_windows(cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    let resolved = with_defaults(cfg.clone(), ".")?
+    let arch = host_arch()
+    let out = if opts.out.trim().len() > 0 {
+        absolute(opts.out)?
+    } else {
+        absolute(default_artifact_path(base, resolved, "windows", arch))?
+    }
+    let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
+    let work_bin = std.path.join(build_dir, "${package_name(resolved.package_id, resolved.app_name)}-windows")
+    let extra: Vec<str> = ["--target", "x86_64-pc-windows-msvc"]
+    let binary = resolve_binary(resolved, base, opts, "windows", work_bin, extra)?
+    let parent = std.path.parent(out) ?? ""
+    if parent.len() > 0 {
+        make_dir_all(parent)?
+    }
+    if exists(out)? {
+        remove_tree(out)?
+    }
+    try { std.sys.Fs.copy_file(binary, out)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+    out
+}
+
+/// Build a target: linux, macos, ios, android/apk, or windows.
+pub fn build_target(target: str, cfg: Config, base: str, opts: BuildOptions) -> str needs { std.sys.Host } fails { Error } {
+    match target.trim() {
+        "linux" | "appimage" => build_linux(cfg, base, opts)?,
+        "macos" | "mac" | "darwin" => build_macos(cfg, base, opts)?,
+        "ios" | "ipa" => build_ios(cfg, base, opts)?,
+        "android" | "apk" => build_android(cfg, base, opts)?,
+        "windows" | "win" | "exe" => build_windows(cfg, base, opts)?,
+        other => fail .Unsupported { message: "unknown build target: $other (use linux, macos, ios, android, or windows)" },
+    }
+}

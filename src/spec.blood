@@ -1,0 +1,221 @@
+namespace bloody_apps
+
+/// Parsed `provider:ref` entry (go, static, or astro).
+@derive(Eq, Show)
+pub struct Entry {
+    pub name: str
+    pub ref: str
+}
+
+/// CLI/builder spec shared by every host. Flags overlay `eletrocromo.json`.
+@derive(Eq, Show)
+pub struct Spec {
+    pub dir: str
+    pub config: str
+    pub id: str
+    pub name: str
+    pub version: str
+    pub entry: str
+    pub go_main: str
+    pub icon: str
+}
+
+pub fn Spec.empty() -> Spec {
+    Spec { dir: "", config: "", id: "", name: "", version: "", entry: "", go_main: "", icon: "" }
+}
+
+/// Parse an entry text. An empty entry uses `go:<go_main>`, defaulting to `go:.`.
+pub fn parse_entry(entry_text: str, go_main: str) -> Entry fails { Error } {
+    let text = entry_text.trim()
+    let main = go_main.trim()
+    if text.len() == 0 {
+        let ref = if main.len() == 0 { "." } else { main }
+        return Entry { name: "go", ref: ref.clone() }
+    }
+    if !text.contains(":") {
+        fail .Invalid { message: "entry syntax: \"$text\"" }
+    }
+    let sep = std.text.find(text, ":") catch { std.NotFound {} => text.len() }
+    let name = text[..sep].trim()
+    let ref = text[sep + 1..].trim()
+    if ref.len() == 0 {
+        fail .Invalid { message: "entry syntax: \"$text\"" }
+    }
+    match name {
+        "go" | "static" | "astro" => Entry { name: name.clone(), ref: ref.clone() },
+        _ => fail .Unsupported { message: "entry provider: $name" },
+    }
+}
+
+pub fn entry_display_title(title: str) -> str {
+    let t = title.trim()
+    if t.len() == 0 { "app" } else { t.clone() }
+}
+
+/// Resolve a flag path: the working directory first, then the config directory.
+pub fn resolve_overlay_file(ref: str, config_base: str) -> str needs { std.sys.Fs } fails { Error } {
+    let value = ref.trim()
+    if std.text.starts_with(value, "/") {
+        return absolute(value)?
+    }
+    let cwd = absolute(".")?
+    let in_cwd = std.path.join(cwd, value)
+    if exists(in_cwd)? {
+        return absolute(in_cwd)?
+    }
+    let in_config = std.path.join(config_base, value)
+    if exists(in_config)? {
+        return absolute(in_config)?
+    }
+    absolute(in_cwd)?
+}
+
+priv fn asset_stem(entry_text: str) -> str {
+    let parsed = parse_entry(entry_text, "") ?? Entry { name: "invalid", ref: "" }
+    if parsed.name != "static" && parsed.name != "astro" {
+        return ""
+    }
+    if parsed.ref == "." {
+        return ""
+    }
+    let base = file_base(parsed.ref)
+    let dot = std.text.rfind(base, ".") catch { std.NotFound {} => base.len() }
+    if dot == 0 || dot >= base.len() {
+        return base
+    }
+    base[..dot].clone()
+}
+
+priv fn rewrite_flag_asset_entry(entry_text: str, config_base: str) -> str needs { std.sys.Fs } fails { Error } {
+    let parsed = parse_entry(entry_text, "")?
+    if (parsed.name != "static" && parsed.name != "astro") || parsed.ref == "." || std.text.starts_with(parsed.ref, "/") {
+        return entry_text.clone()
+    }
+    let abs = resolve_overlay_file(parsed.ref, config_base)?
+    "${parsed.name}:$abs"
+}
+
+/// Resolve the entry to the directory that a host build uses as its app source.
+/// `go:` returns the main package directory. `static:` returns the site file or
+/// directory after validating it exists. `astro:` returns the Astro project after
+/// validating its config exists.
+pub fn entry_main(entry_text: str, go_main: str, base: str) -> str needs { std.sys.Fs } fails { Error } {
+    let parsed = parse_entry(entry_text, go_main)?
+    match parsed.name.clone() {
+        "go" => resolve_go_main(parsed.ref, base)?,
+        "static" => {
+            let path = if std.text.starts_with(parsed.ref, "/") { parsed.ref.clone() } else { std.path.join(base, parsed.ref) }
+            let abs = absolute(path)?
+            if !exists(abs)? {
+                fail .NotFound { message: "static site: $abs" }
+            }
+            abs
+        },
+        "astro" => {
+            let path = if std.text.starts_with(parsed.ref, "/") { parsed.ref.clone() } else { std.path.join(base, parsed.ref) }
+            let abs = absolute(path)?
+            if !exists(abs)? {
+                fail .NotFound { message: "astro config: $abs" }
+            }
+            if !(stat_kind(abs)? is std.sys.FileKind.Dir) {
+                fail .NotFound { message: "astro config: $abs" }
+            }
+            let found = exists(std.path.join(abs, "astro.config.mjs"))? ||
+                exists(std.path.join(abs, "astro.config.ts"))? ||
+                exists(std.path.join(abs, "astro.config.js"))?
+            if !found {
+                fail .NotFound { message: "astro config: $abs" }
+            }
+            abs
+        },
+        _ => fail .Unsupported { message: "entry provider: ${parsed.name}" },
+    }
+}
+
+/// Load, merge, default, and resolve a spec exactly like lewkit host.Spec.Load.
+/// The JSON version fields are ignored: version_name and version_code are git-derived
+/// unless a flag supplies the version name.
+pub fn Spec.load(spec: Spec) -> (Config, str) needs { std.sys.Process, std.sys.Fs } fails { Error } {
+    let dir = if spec.dir.trim().len() == 0 { "." } else { spec.dir.trim() }
+    let config_path = spec.config.trim()
+    let path = config_path.clone()
+    let cfg = Config.empty()
+    let loaded_base = dir.clone()
+    if path.len() == 0 {
+        let candidate = std.path.join(dir, config_file_name())
+        if exists(candidate)? {
+            let loaded = load_config(candidate)?
+            cfg = loaded.0
+            loaded_base = loaded.1
+            cfg.version_name = ""
+            cfg.version_code = 0
+        }
+    } else {
+        let loaded = load_config(path)?
+        cfg = loaded.0
+        loaded_base = loaded.1
+        cfg.version_name = ""
+        cfg.version_code = 0
+    }
+    let config_base = loaded_base
+    let entry_flag = spec.entry.trim()
+    let main_flag = spec.go_main.trim()
+    let icon_flag = spec.icon.trim()
+
+    let overlay = Config.empty()
+    overlay.package_id = spec.id.trim()
+    overlay.app_name = spec.name.trim()
+    overlay.version_name = spec.version.trim()
+    overlay.entry = entry_flag.clone()
+    overlay.go_main = main_flag.clone()
+    overlay.icon = icon_flag.clone()
+    let merged = merge_config(cfg, overlay)
+
+    if entry_flag.len() > 0 {
+        merged.entry = entry_flag.clone()
+        merged.go_main = ""
+    } else if main_flag.len() > 0 {
+        merged.entry = ""
+        merged.go_main = main_flag.clone()
+    }
+    merged.package_id = merged.package_id.trim()
+    merged.app_name = merged.app_name.trim()
+    merged.version_name = merged.version_name.trim()
+    merged.entry = merged.entry.trim()
+    merged.go_main = merged.go_main.trim()
+    merged.icon = merged.icon.trim()
+
+    if merged.entry.len() == 0 && merged.go_main.len() == 0 {
+        merged.go_main = dir.clone()
+    }
+    if entry_flag.len() > 0 {
+        merged.entry = rewrite_flag_asset_entry(merged.entry, config_base)?
+    } else if main_flag.len() > 0 {
+        merged.go_main = resolve_overlay_file(main_flag, config_base)?
+    }
+    if icon_flag.len() > 0 {
+        merged.icon = resolve_overlay_file(icon_flag, config_base)?
+    }
+
+    if merged.app_name.len() == 0 {
+        let stem = asset_stem(merged.entry)
+        if stem.len() > 0 {
+            merged.app_name = stem
+        } else if merged.package_id.len() > 0 {
+            let parts = merged.package_id.split(".")
+            merged.app_name = parts[parts.len() - 1].clone()
+        }
+    }
+
+    if merged.version_name.len() == 0 {
+        merged.version_name = android_name(resolve_tree_version(config_base))
+    }
+    if merged.version_code == 0 {
+        let count = git_commit_count(config_base)
+        merged.version_code = if count > 0 { count } else { 1 }
+    }
+
+    let resolved_main = entry_main(merged.entry, merged.go_main, config_base)?
+    merged.go_main = resolved_main
+    (merged, config_base)
+}

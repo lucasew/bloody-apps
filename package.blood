@@ -1,0 +1,5 @@
+Package {
+    name: "bloody_apps"
+    version: "0.1.0"
+    entry: "bloody_apps.main"
+}

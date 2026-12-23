@@ -1,0 +1,129 @@
+namespace bloody_apps
+
+test "config rejects unknown capability" {
+    let failed = try {
+        let _ = parse_capabilities(r#"{"camera":{"usage":"x"}}"#)?
+        false
+    } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+    }
+    assert failed
+}
+
+test "config parses and normalizes capabilities" {
+    let cap = parse_capabilities(r#"{
+        "url":{"schemes":["MyApp"]},
+        "files":{"types":[{"ext":"md","mime":"text/markdown"}]}
+    }"#)?
+    let url = cap.url ?? URLCap { schemes: [] }
+    assert url.schemes.len() == 1
+    assert url.schemes[0] == "myapp"
+    let files = cap.files ?? FilesCap { types: [] }
+    assert files.types.len() == 1
+    assert files.types[0].ext == ".md"
+    assert files.types[0].mime == "text/markdown"
+}
+
+test "config rejects reserved url scheme" {
+    let failed = try {
+        let _ = parse_capabilities(r#"{"url":{"schemes":["https"]}}"#)?
+        false
+    } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+    }
+    assert failed
+}
+
+test "config parses file and files capability" {
+    let cfg = parse_config(r#"{
+        "schema_version": 1,
+        "package_id": "br.tec.lew.demo",
+        "app_name": "Demo",
+        "version_name": "9.9.9",
+        "version_code": 99,
+        "entry": "go:.",
+        "go_main": "app",
+        "icon": "mark.png",
+        "abis": ["arm64-v8a", "x86_64"],
+        "capabilities": {"share": {}}
+    }"#)?
+    assert cfg.package_id == "br.tec.lew.demo"
+    assert cfg.app_name == "Demo"
+    assert cfg.version_name == "9.9.9"
+    assert cfg.version_code == 99
+    assert cfg.entry == "go:."
+    assert cfg.go_main == "app"
+    assert cfg.icon == "mark.png"
+    assert cfg.abis.len() == 2 && cfg.abis[1] == "x86_64"
+    assert cfg.capabilities.share
+}
+
+test "config validates reverse domain app ids" {
+    let valid = validate_app_id("br.tec.lew.counter")?
+    assert valid == "br.tec.lew.counter"
+    let bad = try {
+        let _ = validate_app_id("Not.Valid")?
+        false
+    } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+    }
+    assert bad
+}
+
+test "config rejects single label id" {
+    let failed = try {
+        let _ = validate_app_id("counter")?
+        false
+    } catch {
+        Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+    }
+    assert failed
+}
+
+test "config merges flags over base" {
+    let base = Config.empty()
+    base.package_id = "br.tec.lew.base"
+    base.app_name = "Base"
+    base.version_name = "1.0.0"
+    base.abis = ["arm64-v8a"]
+    let overlay = Config.empty()
+    overlay.package_id = "  br.tec.lew.flag  "
+    overlay.version_name = "1.2.3"
+    let merged = merge_config(base, overlay)
+    assert merged.package_id == "  br.tec.lew.flag  "
+    assert merged.app_name == "Base"
+    assert merged.version_name == "1.2.3"
+}
+
+test "config defaults fill name and version" {
+    provide { std.sys.Host } {
+        let cfg = Config.empty()
+        cfg.package_id = "br.tec.lew.counter"
+        cfg.version_name = "1.2.3"
+        cfg.version_code = 4
+        let resolved = with_defaults(move cfg, ".")?
+        assert resolved.app_name == "counter"
+        assert resolved.go_main == "."
+        assert resolved.version_name == "1.2.3"
+        assert resolved.version_code == 4
+    }
+}
+
+test "config android version names" {
+    assert android_name("v0.2.0") == "0.2.0"
+    assert android_name("devel") == "0.0.0-devel"
+    assert android_name("v1.2.3-gabc-dirty") == "1.2.3-gabc-dirty"
+}
+
+test "config load from directory and file" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-config")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_text(std.path.join(dir, "eletrocromo.json"), r#"{"package_id":"br.tec.lew.x","app_name":"X"}"#)?
+        let from_dir = load_config(dir)?
+        assert from_dir.0.package_id == "br.tec.lew.x"
+        let from_file = load_config(std.path.join(dir, "eletrocromo.json"))?
+        assert from_file.0.app_name == "X"
+    }
+}

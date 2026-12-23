@@ -1,0 +1,265 @@
+namespace bloody_apps
+
+/// Encode text for an XML attribute or text node as lewkit does.
+pub fn xml_escape(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c == '&' {
+            std.text.push(mut out, "&amp;")
+        } else if c == '<' {
+            std.text.push(mut out, "&lt;")
+        } else if c == '>' {
+            std.text.push(mut out, "&gt;")
+        } else if c == '"' {
+            std.text.push(mut out, "&quot;")
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    out
+}
+
+/// Extra `<intent-filter>` XML for the Android activity.
+pub fn android_intent_filters(c: Capabilities) -> str {
+    let out = ""
+    match c.url {
+        .Some(u) => {
+            for scheme in u.schemes {
+                let escaped = xml_escape(scheme)
+                std.text.push(mut out, "\n        <intent-filter>\n")
+                std.text.push(mut out, "            <action android:name=\"android.intent.action.VIEW\" />\n")
+                std.text.push(mut out, "            <category android:name=\"android.intent.category.DEFAULT\" />\n")
+                std.text.push(mut out, "            <category android:name=\"android.intent.category.BROWSABLE\" />\n")
+                std.text.push(mut out, "            <data android:scheme=\"$escaped\" />\n")
+                std.text.push(mut out, "        </intent-filter>\n")
+            }
+        },
+        .None => {},
+    }
+    match c.files {
+        .Some(f) => {
+            let mimes: Vec<str> = []
+            for ft in f.types {
+                add_unique_mime(mut mimes, ft.mime)
+                let parts = ft.mime.split("/")
+                if parts.len() > 0 {
+                    let kind = parts[0]
+                    if kind.len() > 0 && kind != "*" {
+                        let wildcard = "${kind}/*"
+                        add_unique_mime(mut mimes, wildcard)
+                    }
+                }
+            }
+            for mime in mimes {
+                let escaped = xml_escape(mime)
+                std.text.push(mut out, "\n        <intent-filter>\n")
+                std.text.push(mut out, "            <action android:name=\"android.intent.action.VIEW\" />\n")
+                std.text.push(mut out, "            <action android:name=\"android.intent.action.SEND\" />\n")
+                std.text.push(mut out, "            <action android:name=\"android.intent.action.SEND_MULTIPLE\" />\n")
+                std.text.push(mut out, "            <category android:name=\"android.intent.category.DEFAULT\" />\n")
+                std.text.push(mut out, "            <data android:mimeType=\"$escaped\" />\n")
+                std.text.push(mut out, "        </intent-filter>\n")
+            }
+        },
+        .None => {},
+    }
+    out
+}
+
+priv fn add_unique_mime(mut mimes: Vec<str>, mime: str) {
+    for existing in mimes {
+        if existing == mime {
+            return
+        }
+    }
+    mimes.push(mime.clone())
+}
+
+/// NSExtensionActivationRule dict body for the iOS share extension.
+pub fn share_activation_xml() -> str {
+    let out = ""
+    std.text.push(mut out, "\t\t\t\t<key>NSExtensionActivationSupportsFileWithMaxCount</key>\n")
+    std.text.push(mut out, "\t\t\t\t<integer>20</integer>\n")
+    std.text.push(mut out, "\t\t\t\t<key>NSExtensionActivationSupportsImageWithMaxCount</key>\n")
+    std.text.push(mut out, "\t\t\t\t<integer>20</integer>\n")
+    std.text.push(mut out, "\t\t\t\t<key>NSExtensionActivationSupportsMovieWithMaxCount</key>\n")
+    std.text.push(mut out, "\t\t\t\t<integer>8</integer>\n")
+    std.text.push(mut out, "\t\t\t\t<key>NSExtensionActivationSupportsText</key>\n")
+    std.text.push(mut out, "\t\t\t\t<true/>\n")
+    std.text.push(mut out, "\t\t\t\t<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>\n")
+    std.text.push(mut out, "\t\t\t\t<integer>8</integer>\n")
+    out
+}
+
+/// The custom URL used to foreground an app after a share.
+pub fn wake_scheme(c: Capabilities, package_id: str) -> str {
+    match c.url {
+        .Some(u) => {
+            if u.schemes.len() > 0 {
+                return u.schemes[0].clone()
+            }
+        },
+        .None => {},
+    }
+    let parts = package_id.split(".")
+    let last = parts[parts.len() - 1]
+    "eletrocromo-$last"
+}
+
+pub fn app_group_id(package_id: str) -> str {
+    "group.$package_id"
+}
+
+/// CFBundleURLTypes XML, or empty.
+pub fn plist_url_types(c: Capabilities, package_id: str) -> str {
+    let schemes: Vec<str> = []
+    match c.url {
+        .Some(u) => {
+            for s in u.schemes {
+                schemes.push(s.clone())
+            }
+        },
+        .None => {},
+    }
+    if schemes.len() == 0 && (c.files.is_some() || c.share) {
+        schemes.push(wake_scheme(c, package_id))
+    }
+    if schemes.len() == 0 {
+        return ""
+    }
+    let out = ""
+    std.text.push(mut out, "\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n")
+    std.text.push(mut out, "\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>")
+    std.text.push(mut out, xml_escape(package_id))
+    std.text.push(mut out, "</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n")
+    for scheme in schemes {
+        std.text.push(mut out, "\t\t\t\t<string>")
+        std.text.push(mut out, xml_escape(scheme))
+        std.text.push(mut out, "</string>\n")
+    }
+    std.text.push(mut out, "\t\t\t</array>\n\t\t</dict>\n\t</array>\n")
+    out
+}
+
+/// CFBundleDocumentTypes XML, or empty.
+pub fn plist_document_types(c: Capabilities) -> str {
+    let f = match c.files {
+        .Some(files) => files,
+        .None => return "",
+    }
+    if f.types.len() == 0 {
+        return ""
+    }
+    let out = ""
+    std.text.push(mut out, "\t<key>CFBundleDocumentTypes</key>\n\t<array>\n")
+    let imported: Vec<FileType> = []
+    for ft in f.types {
+        let name = std.text.strip_prefix(ft.ext, ".") catch { std.NotFound {} => ft.ext }
+        let uti = uti_for(ft.mime)
+        std.text.push(mut out, "\t\t<dict>\n")
+        std.text.push(mut out, "\t\t\t<key>CFBundleTypeName</key>\n\t\t\t<string>")
+        std.text.push(mut out, xml_escape(name))
+        std.text.push(mut out, "</string>\n")
+        std.text.push(mut out, "\t\t\t<key>CFBundleTypeRole</key>\n\t\t\t<string>Viewer</string>\n")
+        std.text.push(mut out, "\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n")
+        std.text.push(mut out, "\t\t\t<key>CFBundleTypeExtensions</key>\n\t\t\t<array>\n")
+        std.text.push(mut out, "\t\t\t\t<string>")
+        std.text.push(mut out, xml_escape(name))
+        std.text.push(mut out, "</string>\n\t\t\t</array>\n")
+        std.text.push(mut out, "\t\t\t<key>LSItemContentTypes</key>\n\t\t\t<array>\n")
+        std.text.push(mut out, "\t\t\t\t<string>")
+        std.text.push(mut out, xml_escape(uti))
+        std.text.push(mut out, "</string>\n")
+        if std.text.starts_with(ft.mime, "text/") && uti != "public.text" {
+            std.text.push(mut out, "\t\t\t\t<string>public.text</string>\n")
+        }
+        if std.text.starts_with(ft.mime, "image/") && uti != "public.image" {
+            std.text.push(mut out, "\t\t\t\t<string>public.image</string>\n")
+        }
+        std.text.push(mut out, "\t\t\t</array>\n\t\t</dict>\n")
+        if !system_uti(uti) {
+            imported.push(ft.clone())
+        }
+    }
+    std.text.push(mut out, "\t</array>\n")
+    std.text.push(mut out, "\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<false/>\n")
+    if imported.len() > 0 {
+        sort_file_types_by_uti(mut imported)
+        std.text.push(mut out, "\t<key>UTImportedTypeDeclarations</key>\n\t<array>\n")
+        for ft in imported {
+            let uti = uti_for(ft.mime)
+            let name = std.text.strip_prefix(ft.ext, ".") catch { std.NotFound {} => ft.ext }
+            std.text.push(mut out, "\t\t<dict>\n")
+            std.text.push(mut out, "\t\t\t<key>UTTypeIdentifier</key>\n\t\t\t<string>")
+            std.text.push(mut out, xml_escape(uti))
+            std.text.push(mut out, "</string>\n")
+            std.text.push(mut out, "\t\t\t<key>UTTypeDescription</key>\n\t\t\t<string>")
+            std.text.push(mut out, xml_escape(name))
+            std.text.push(mut out, "</string>\n")
+            std.text.push(mut out, "\t\t\t<key>UTTypeConformsTo</key>\n\t\t\t<array>\n")
+            std.text.push(mut out, "\t\t\t\t<string>public.plain-text</string>\n")
+            std.text.push(mut out, "\t\t\t</array>\n")
+            std.text.push(mut out, "\t\t\t<key>UTTypeTagSpecification</key>\n\t\t\t<dict>\n")
+            std.text.push(mut out, "\t\t\t\t<key>public.filename-extension</key>\n\t\t\t\t<array>\n")
+            std.text.push(mut out, "\t\t\t\t\t<string>")
+            std.text.push(mut out, xml_escape(name))
+            std.text.push(mut out, "</string>\n\t\t\t\t</array>\n")
+            std.text.push(mut out, "\t\t\t\t<key>public.mime-type</key>\n\t\t\t\t<array>\n")
+            std.text.push(mut out, "\t\t\t\t\t<string>")
+            std.text.push(mut out, xml_escape(ft.mime))
+            std.text.push(mut out, "</string>\n\t\t\t\t</array>\n")
+            std.text.push(mut out, "\t\t\t</dict>\n")
+            std.text.push(mut out, "\t\t</dict>\n")
+        }
+        std.text.push(mut out, "\t</array>\n")
+    }
+    out
+}
+
+priv fn system_uti(uti: str) -> bool {
+    std.text.starts_with(uti, "public.") || uti == "com.adobe.pdf"
+}
+
+pub fn uti_for(mime: str) -> str {
+    match mime {
+        "application/pdf" => "com.adobe.pdf",
+        "text/plain" => "public.plain-text",
+        "text/markdown" => "net.daringfireball.markdown",
+        "image/png" => "public.png",
+        "image/jpeg" | "image/jpg" => "public.jpeg",
+        "image/gif" => "public.gif",
+        "image/heic" | "image/heif" => "public.heic",
+        "image/webp" => "org.webmproject.webp",
+        "image/*" => "public.image",
+        _ => "public.data",
+    }
+}
+
+/// Sort imported file types by their UTI, matching lewkit's deterministic XML.
+priv fn sort_file_types_by_uti(mut items: Vec<FileType>) {
+    let n = items.len()
+    let i = 1
+    while i < n {
+        let current = items[i].clone()
+        let current_uti = uti_for(current.mime)
+        let j = i
+        while j > 0 {
+            let prev_uti = uti_for(items[j - 1].mime)
+            if prev_uti.len() == 0 {
+                break
+            }
+            if compare_prefix(prev_uti, current_uti) && prev_uti != current_uti {
+                items[j] = items[j - 1].clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        items[j] = current
+        i += 1
+    }
+}
+
+priv fn compare_prefix(a: str, b: str) -> bool {
+    a > b
+}

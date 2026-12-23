@@ -1,0 +1,276 @@
+namespace bloody_apps
+
+/// Fields passed to every host template. The names match lewkit's templateData.
+@derive(Eq, Show)
+pub struct RenderData {
+    pub package_id: str
+    pub app_name: str
+    pub app_name_xml: str
+    pub version_name: str
+    pub version_xml: str
+    pub version_code_string: str
+    pub go_main: str
+    pub product: str
+    pub share_product: str
+    pub root_project_name: str
+    pub package_path: str
+    pub intent_filters_xml: str
+    pub plist_url_types: str
+    pub plist_document_types: str
+    pub share_activation_xml: str
+    pub wake_scheme: str
+    pub app_group_id: str
+    pub embed_share: bool
+    pub icon: str
+    pub abis: Vec<str>
+    pub package_name: str
+}
+
+pub fn RenderData.empty() -> RenderData {
+    RenderData {
+        package_id: ""
+        app_name: ""
+        app_name_xml: ""
+        version_name: ""
+        version_xml: ""
+        version_code_string: ""
+        go_main: ""
+        product: ""
+        share_product: ""
+        root_project_name: ""
+        package_path: ""
+        intent_filters_xml: ""
+        plist_url_types: ""
+        plist_document_types: ""
+        share_activation_xml: ""
+        wake_scheme: ""
+        app_group_id: ""
+        embed_share: false
+        icon: ""
+        abis: []
+        package_name: ""
+    }
+}
+
+/// Build the template data for a host scaffold from a resolved config.
+pub fn render_data(move cfg: Config) -> RenderData {
+    let product = product_name(cfg.package_id, cfg.app_name)
+    let app_name_xml = xml_escape(cfg.app_name)
+    let version_xml = xml_escape(cfg.version_name)
+    let version_code_string = "${cfg.version_code}"
+    let share_product = "${product}Share"
+    let root = root_project_name(cfg.package_id, cfg.app_name)
+    let pkg_path = package_path(cfg.package_id)
+    let intent_filters = android_intent_filters(cfg.capabilities)
+    let plist_urls = plist_url_types(cfg.capabilities, cfg.package_id)
+    let plist_docs = plist_document_types(cfg.capabilities)
+    let share_xml = share_activation_xml()
+    let wake = wake_scheme(cfg.capabilities, cfg.package_id)
+    let group = app_group_id(cfg.package_id)
+    let embed_share = cfg.capabilities.files.is_some() || cfg.capabilities.share
+    let pkg_ident = package_name(cfg.package_id, cfg.app_name)
+    RenderData {
+        package_id: cfg.package_id
+        app_name: cfg.app_name
+        app_name_xml
+        version_name: cfg.version_name
+        version_xml
+        version_code_string
+        go_main: cfg.go_main
+        product
+        share_product
+        root_project_name: root
+        package_path: pkg_path
+        intent_filters_xml: intent_filters
+        plist_url_types: plist_urls
+        plist_document_types: plist_docs
+        share_activation_xml: share_xml
+        wake_scheme: wake
+        app_group_id: group
+        embed_share
+        icon: cfg.icon
+        abis: cfg.abis
+        package_name: pkg_ident
+    }
+}
+
+fn render_field(name: str, data: RenderData) -> str fails { Error } {
+    match name {
+        "PackageID" => data.package_id.clone(),
+        "AppName" => data.app_name.clone(),
+        "AppNameXML" => data.app_name_xml.clone(),
+        "VersionName" => data.version_name.clone(),
+        "VersionXML" => data.version_xml.clone(),
+        "VersionCode" => data.version_code_string.clone(),
+        "CodeString" => data.version_code_string.clone(),
+        "GoMain" => data.go_main.clone(),
+        "Product" => data.product.clone(),
+        "ShareProduct" => data.share_product.clone(),
+        "RootProjectName" => data.root_project_name.clone(),
+        "PackagePath" => data.package_path.clone(),
+        "IntentFiltersXML" => data.intent_filters_xml.clone(),
+        "PlistURLTypes" => data.plist_url_types.clone(),
+        "PlistDocumentTypes" => data.plist_document_types.clone(),
+        "ShareActivationXML" => data.share_activation_xml.clone(),
+        "WakeScheme" => data.wake_scheme.clone(),
+        "AppGroupID" => data.app_group_id.clone(),
+        "PackageName" => data.package_name.clone(),
+        "EmbedShare" => if data.embed_share { "true" } else { "false" },
+        _ => fail .Invalid { message: "unknown template field: $name" },
+    }
+}
+
+/// Quote one string the way Go's `printf "%q"` does for the ASCII subset used here.
+pub fn go_quote(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '\\' {
+            std.text.push(mut out, "\\\\")
+        } else if c == '"' {
+            std.text.push(mut out, "\\\"")
+        } else if c == '\n' {
+            std.text.push(mut out, "\\n")
+        } else if c == '\r' {
+            std.text.push(mut out, "\\r")
+        } else if c == '\t' {
+            std.text.push(mut out, "\\t")
+        } else {
+            std.text.push_scalar(mut out, c)
+        }
+    }
+    std.text.push_byte(mut out, '"')
+    out
+}
+
+priv fn conditions_active(conditions: Vec<bool>) -> bool {
+    for value in conditions {
+        if !value {
+            return false
+        }
+    }
+    true
+}
+
+priv fn append_trimmed(mut out: str, raw: view str, trim_leading: bool) {
+    let start = 0
+    if trim_leading {
+        while start < raw.len() && is_template_space(raw.byte(start)) {
+            start += 1
+        }
+    }
+    std.text.push(mut out, raw[start..raw.len()])
+}
+
+priv fn trim_end_in_place(mut out: str) {
+    let end = out.len()
+    while end > 0 && is_template_space(out.byte(end - 1)) {
+        end -= 1
+    }
+    if end < out.len() {
+        let kept: str = out[0..end].clone()
+        std.text.clear(mut out)
+        std.text.push(mut out, kept)
+    }
+}
+
+priv fn is_template_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+/// Render the subset of Go text/template used by the host templates:
+/// `{{.Field}}`, `{{.AppName | printf "%q"}}`, `{{- if .EmbedShare}}`, `{{- end}}`.
+pub fn render_template(text: str, data: RenderData) -> str fails { Error } {
+    let out = ""
+    let conditions: Vec<bool> = []
+    let i = 0
+    let trim_leading_next = false
+    let n = text.len()
+    while i < n {
+        let open = i
+        let found = false
+        while open + 1 < n {
+            if text.byte(open) == '{' && text.byte(open + 1) == '{' {
+                found = true
+                break
+            }
+            open += 1
+        }
+        if !found {
+            if conditions_active(conditions) {
+                append_trimmed(mut out, text[i..n], trim_leading_next)
+            }
+            break
+        }
+        let active = conditions_active(conditions)
+        if active {
+            append_trimmed(mut out, text[i..open], trim_leading_next)
+        }
+        trim_leading_next = false
+        let close = open + 2
+        let close_found = false
+        while close + 1 < n {
+            if text.byte(close) == '}' && text.byte(close + 1) == '}' {
+                close_found = true
+                break
+            }
+            close += 1
+        }
+        if !close_found {
+            fail .Invalid { message: "unclosed template action" }
+        }
+        let inner: str = text[open + 2..close]
+        let trim_before = inner.starts_with("-")
+        let left: str = if trim_before { inner[1..].clone() } else { inner.clone() }
+        let trim_after = left.ends_with("-")
+        let action_raw: str = if trim_after { left[..left.len() - 1].clone() } else { left.clone() }
+        let action = action_raw.trim()
+        if trim_before && active {
+            trim_end_in_place(mut out)
+        }
+        if trim_after {
+            trim_leading_next = true
+        }
+        if action.starts_with("if ") {
+            if active {
+                let raw_name = action[3..].trim()
+                let field_name = if raw_name.starts_with(".") { raw_name[1..].trim() } else { raw_name }
+                let value = render_field(field_name, data)?
+                conditions.push(value == "true")
+            } else {
+                conditions.push(false)
+            }
+        } else if action == "end" {
+            let _ = conditions.pop() catch { std.NotFound {} => false }
+        } else if active {
+            if action.contains("|") {
+                let pipe = std.text.find(action, "|") catch { std.NotFound {} => action.len() }
+                let raw_name = action[..pipe].trim()
+                let field_name = if raw_name.starts_with(".") { raw_name[1..].trim() } else { raw_name }
+                let tail = action[pipe..].trim()
+                if !tail.starts_with("|") || !tail[1..].trim().starts_with("printf \"%q\"") {
+                    fail .Invalid { message: "unsupported template function: $tail" }
+                }
+                let value = render_field(field_name, data)?
+                std.text.push(mut out, go_quote(value))
+            } else if action.starts_with(".") {
+                let field_name = action[1..].trim()
+                let value = render_field(field_name, data)?
+                std.text.push(mut out, value)
+            } else {
+                fail .Invalid { message: "unsupported template action: $action" }
+            }
+        }
+        i = close + 2
+    }
+    out
+}
+
+/// Render one template file. `rel` has `template/` stripped and `/` separators.
+/// Returns the output relative path (with `.tmpl` removed) and the body.
+pub fn render_file(rel: str, raw: str, data: RenderData) -> (str, str) fails { Error } {
+    let dest = std.text.strip_suffix(rel, ".tmpl") catch { std.NotFound {} => rel }
+    if std.text.ends_with(rel, ".tmpl") || raw.contains("{{") {
+        return (dest, render_template(raw, data)?)
+    }
+    (dest, raw.clone())
+}

@@ -1,0 +1,280 @@
+namespace bloody_apps
+
+priv fn write_app_config(dir: str, text: str) -> () needs { std.sys.Host } fails { Error } {
+    write_text(std.path.join(dir, "eletrocromo.json"), text)?
+}
+
+test "spec parse entry forms" {
+    let a = parse_entry("", "")?
+    assert a.name == "go" && a.ref == "."
+    let b = parse_entry("", "./cmd/app")?
+    assert b.name == "go" && b.ref == "./cmd/app"
+    let c = parse_entry("go:./cmd/main", "ignored")?
+    assert c.name == "go" && c.ref == "./cmd/main"
+    let d = parse_entry("astro:.", "")?
+    assert d.name == "astro" && d.ref == "."
+    let e = parse_entry("static:site.zip", "")?
+    assert e.name == "static" && e.ref == "site.zip"
+    let bad = try { let _ = parse_entry("nope", "")?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+    assert bad
+    let empty_ref = try { let _ = parse_entry("static:", "")?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+    assert empty_ref
+    let unknown = try { let _ = parse_entry("nope:x", "")?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+    assert unknown
+}
+
+test "spec load merges flags over json" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "version_name": "0.1.0",
+            "go_main": "."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.id = "br.tec.lew.flag"
+        spec.version = "1.2.3"
+        let loaded = spec.load()?
+        assert loaded.0.package_id == "br.tec.lew.flag"
+        assert loaded.0.app_name == "File"
+        assert loaded.0.version_name == "1.2.3"
+        assert loaded.1 == dir
+    }
+}
+
+test "spec load ignores json version" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "version_name": "9.9.9",
+            "version_code": 99,
+            "entry": "go:."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        let loaded = spec.load()?
+        assert loaded.0.version_name == "0.0.0-devel"
+        assert loaded.0.version_code == 1
+        assert loaded.0.go_main == dir
+    }
+}
+
+test "spec main flag beats entry" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let cmd = std.path.join(dir, "cmd")
+        make_dir_all(cmd)?
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "static:missing.zip",
+            "go_main": "."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.go_main = cmd.clone()
+        let loaded = spec.load()?
+        assert loaded.0.go_main == cmd
+    }
+}
+
+test "spec entry flag beats file and main" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let other = std.path.join(dir, "other")
+        make_dir_all(other)?
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "static:missing.zip",
+            "go_main": "."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.config = std.path.join(dir, "eletrocromo.json")
+        spec.entry = "go:other"
+        spec.go_main = std.path.join(dir, "missing")
+        let loaded = spec.load()?
+        assert loaded.0.go_main == other
+    }
+}
+
+test "spec entry beats go main" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let other = std.path.join(dir, "other")
+        make_dir_all(other)?
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "go:other",
+            "go_main": "."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        let loaded = spec.load()?
+        assert loaded.0.go_main == other
+    }
+}
+
+test "spec blank flags keep file values" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "go:."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.id = "   "
+        spec.name = "\n"
+        spec.entry = "  "
+        let loaded = spec.load()?
+        assert loaded.0.package_id == "br.tec.lew.file"
+        assert loaded.0.app_name == "File"
+        assert loaded.0.go_main == dir
+    }
+}
+
+test "spec trims flags" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "go:."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.id = "  teste.cityracing "
+        spec.name = "  City Racing  "
+        spec.version = "  1.2.3  "
+        let loaded = spec.load()?
+        assert loaded.0.package_id == "teste.cityracing"
+        assert loaded.0.app_name == "City Racing"
+        assert loaded.0.version_name == "1.2.3"
+    }
+}
+
+test "spec name from package id" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        spec.id = "teste.cityracing"
+        spec.entry = "go:."
+        let loaded = spec.load()?
+        assert loaded.0.app_name == "cityracing"
+        assert loaded.0.go_main == dir
+    }
+}
+
+test "spec static entry resolves asset and misses" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        write_text(std.path.join(dir, "site.zip"), "zipdata")?
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "entry": "static:site.zip"
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        let loaded = spec.load()?
+        assert loaded.0.go_main == std.path.join(dir, "site.zip")
+        assert loaded.0.app_name == "File"
+
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "entry": "static:missing.zip"
+        }"#)?
+        let missing = try {
+            let _ = spec.load()?
+            false
+        } catch {
+            Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+        }
+        assert missing
+    }
+}
+
+test "spec explicit missing config is an error" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-spec")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let missing = std.path.join(dir, "gone.json")
+        let spec = Spec.empty()
+        spec.config = missing.clone()
+        spec.id = "teste.cityracing"
+        let failed = try {
+            let _ = spec.load()?
+            false
+        } catch {
+            Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+        }
+        assert failed
+    }
+}
+
+priv fn run_git(dir: str, args: Vec<str>) -> () needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    let _ = try { std.sys.Process.run(cmd)? } catch {
+        _ => fail .Io { message: "git failed" },
+    }
+}
+
+test "spec git version stamp" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-git")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        run_git(dir, ["init", "-b", "main"])?
+        write_text(std.path.join(dir, "README"), "a\n")?
+        run_git(dir, ["-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "add", "README"])?
+        run_git(dir, ["-c", "user.email=test@example.com", "-c", "user.name=test", "-c", "commit.gpgsign=false", "commit", "-m", "init"])?
+        run_git(dir, ["tag", "v0.2.0"])?
+        assert resolve_tree_version(dir) == "v0.2.0"
+        assert android_name(resolve_tree_version(dir)) == "0.2.0"
+        assert git_commit_count(dir) == 1
+        write_app_config(dir, r#"{
+            "package_id": "br.tec.lew.file",
+            "app_name": "File",
+            "version_name": "9.9.9",
+            "version_code": 99,
+            "entry": "go:."
+        }"#)?
+        let spec = Spec.empty()
+        spec.dir = dir.clone()
+        let loaded = spec.load()?
+        assert loaded.0.version_name == "0.2.0"
+        assert loaded.0.version_code == 1
+    }
+}

@@ -1,0 +1,99 @@
+namespace bloody_apps
+
+test "desktop file lines and escaping" {
+    let body = desktop_file(DesktopEntry { name: "Demo App", id: "br.tec.lew.demo", version: "1.2.3", exec_name: "Demo App", icon_name: "icon" })
+    assert body.contains("Type=Application")
+    assert body.contains("Name=Demo App")
+    assert body.contains("Exec=\"Demo App\"")
+    assert body.contains("Icon=icon")
+    assert body.contains("StartupWMClass=br.tec.lew.demo")
+    assert body.contains("Terminal=false")
+    assert body.contains("X-Lewkit-Version=1.2.3")
+}
+
+test "desktop file omits empty version" {
+    let body = desktop_file(DesktopEntry { name: "Demo", id: "br.tec.lew.demo", version: "", exec_name: "Demo", icon_name: "icon" })
+    assert !body.contains("X-Lewkit-Version")
+}
+
+test "desktop value escapes backslash and newline" {
+    assert desktop_value("a\\b\nc\rd") == "a\\\\b\\nc\\rd"
+}
+
+test "naming product name" {
+    assert product_name("br.tec.lew.x", "My App!") == "My-App"
+    assert product_name("br.tec.lew.x", "  --  ") == "x"
+    assert product_name("br.tec.lew.x", "A_B") == "A_B"
+}
+
+test "naming root project name" {
+    assert root_project_name("br.tec.lew.counter", "Counter App") == "Counter-App"
+    assert root_project_name("br.tec.lew.counter", "") == "counter"
+    assert root_project_name("br.tec.lew.counter", "!!!") == "counter"
+}
+
+test "naming package path and defaults" {
+    assert package_path("br.tec.lew.counter") == "br/tec/lew/counter"
+    assert package_name("br.tec.lew.counter", "Counter") == "counter"
+    assert package_name("bad.Id", "My App") == "id"
+}
+
+priv fn bytes_contain(haystack: Vec<u8>, needle: str) -> bool {
+    let nb = std.bytes.of_str(needle)
+    if nb.len() == 0 {
+        return true
+    }
+    if nb.len() > haystack.len() {
+        return false
+    }
+    let i = 0
+    while i + nb.len() <= haystack.len() {
+        let same = true
+        let j = 0
+        while j < nb.len() {
+            if haystack[i + j] != nb[j] {
+                same = false
+                break
+            }
+            j += 1
+        }
+        if same {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+test "trailer appends stored zip and magic" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-trailer")?
+        defer std.test.TempDir.close_quiet(move t)
+        let bin = std.path.join(std.test.TempDir.path(t), "app.AppImage")
+        write_text(bin, "ELF-PREFIX")?
+        let files: Vec<TrailerFile> = []
+        files.push(TrailerFile { path: "b.txt", body: std.bytes.of_str("second") })
+        files.push(TrailerFile { path: TRAILER_MARKER, body: std.bytes.of_str("br.tec.lew.demo\n") })
+        files.push(TrailerFile { path: "a.txt", body: std.bytes.of_str("first") })
+        append_trailer(bin, mut files)?
+        let raw = std.sys.Fs.read(bin)?
+        assert raw.len() > 20
+        assert raw[0] == 'E' && raw[3] == '-'
+        let n = raw.len()
+        assert raw[n - 4] == 'L' && raw[n - 3] == 'K' && raw[n - 2] == 'A' && raw[n - 1] == 'I'
+        assert bytes_contain(raw, "br.tec.lew.demo\n")
+        assert bytes_contain(raw, "PK")
+        assert bytes_contain(raw, ".lewkit-app")
+    }
+}
+
+test "trailer linux files include marker icon and desktop" {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.demo"
+    cfg.app_name = "Demo"
+    cfg.version_name = "1.2.3"
+    let files = linux_trailer_files(cfg, std.bytes.of_str("PNG"))
+    assert files.len() == 3
+    assert files[0].path == TRAILER_MARKER
+    assert files[2].path == "Demo.desktop"
+}

@@ -1,0 +1,50 @@
+// Ticker: adds one every second while running.
+// Port of lewkit's examples/app/ticker to a native Blood UI app.
+namespace examples_ticker
+
+@derive(Copy, Eq) pub enum Msg { Start, Pause, Tick }
+
+@derive(Copy) pub struct State {
+    seconds: u64 = 0
+    running: bool = false
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let big = v.style(ui.Style { font: ui.Font.sized(56.0, ui.FACE_SEMIBOLD) })
+    let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    v.col("root", ui.Box { gap: 12.0, align: .Center, style: root }) { mut v =>
+        v.text("title", "Ticker", ui.StyleId.none())
+        v.text("count", "${s.seconds}", big)
+        if s.running {
+            ui.kit.button(mut v, "pause", "Pause", ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0 }, .Dark, Msg.Pause)
+        } else {
+            ui.kit.button(mut v, "start", "Start", btn, .Dark, Msg.Start)
+        }
+        v.text("meta", "seconds since start", ui.StyleId.none())
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Start => {
+            if !s.running {
+                s.running = true
+                cmds.send(Msg.Tick)
+            }
+        }
+        Msg.Pause => s.running = false
+        Msg.Tick => {
+            if s.running {
+                s.seconds += 1
+                cmds.after(std.time.seconds(1), Msg.Tick)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Ticker", 420.0, 320.0, State {}, draw, on)
+    }
+}

@@ -1,0 +1,133 @@
+namespace bloody_apps
+
+/// Failure returned by every fallible operation in this package.
+/// The variants mirror the lewkit sentinels the port preserves.
+@derive(Eq, Show)
+pub enum Error {
+    Io { message: str }
+    Json { message: str }
+    Invalid { message: str }
+    NotFound { message: str }
+    AlreadyExists { message: str }
+    Required { message: str }
+    Unsupported { message: str }
+    Usage { message: str }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Io { message } => message.clone(),
+        .Json { message } => message.clone(),
+        .Invalid { message } => message.clone(),
+        .NotFound { message } => message.clone(),
+        .AlreadyExists { message } => message.clone(),
+        .Required { message } => message.clone(),
+        .Unsupported { message } => message.clone(),
+        .Usage { message } => message.clone(),
+    }
+}
+
+pub fn Error.exit_code(e: Error) -> u8 {
+    match e {
+        .Io { .. } => 1,
+        .Json { .. } => 1,
+        .Invalid { .. } => 2,
+        .NotFound { .. } => 1,
+        .AlreadyExists { .. } => 1,
+        .Required { .. } => 2,
+        .Unsupported { .. } => 2,
+        .Usage { .. } => 2,
+    }
+}
+
+pub fn error_io(kind: std.sys.IoKind, path: str) -> Error {
+    let message = std.sys.IoKind.message(kind)
+    .Io { message: "$message: $path" }
+}
+
+pub fn json_error(bad: std.json.Bad) -> Error {
+    let message = bad.format()
+    .Json { message }
+}
+
+/// Write raw bytes, creating parent directories when they are missing.
+pub fn write_bytes(path: str, bytes: Vec<u8>) -> () needs { std.sys.Fs } fails { Error } {
+    let parent = std.path.parent(path) ?? ""
+    if parent.len() > 0 {
+        try { std.sys.Fs.make_dir_all(parent)? } catch {
+            std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+        }
+    }
+    try { std.sys.Fs.write(path, bytes)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+/// Read a UTF-8 file, mapping std failures onto `Error`.
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+        std.Malformed { at } => fail .Json { message: "invalid UTF-8 in $path at ${at}" },
+    }
+}
+
+pub fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+/// Write a UTF-8 file, creating parent directories when they are missing.
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    let parent = std.path.parent(path) ?? ""
+    if parent.len() > 0 {
+        try { std.sys.Fs.make_dir_all(parent)? } catch {
+            std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+        }
+    }
+    try { std.sys.write_text(path, text)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+pub fn make_dir_all(path: str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+pub fn remove_tree(path: str) needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.remove_tree(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+pub fn list_dir(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.exists(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+pub fn stat_kind(path: str) -> std.sys.FileKind needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.stat(path)?.kind } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}
+
+/// Lexically resolve `path` against the process working directory when relative.
+pub fn absolute(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if std.text.starts_with(path, "/") {
+        return std.path.normalize(path)
+    }
+    try { std.path.resolve(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail error_io(kind, at),
+    }
+}

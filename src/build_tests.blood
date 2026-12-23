@@ -1,0 +1,245 @@
+namespace bloody_apps
+
+priv fn build_test_cfg() -> Config {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.mybloodapp"
+    cfg.app_name = "My Blood App"
+    cfg.version_name = "1.2.3"
+    cfg.version_code = 4
+    cfg.go_main = "."
+    cfg
+}
+
+priv fn bytes_have(haystack: Vec<u8>, needle: str) -> bool {
+    let nb = std.bytes.of_str(needle)
+    if nb.len() == 0 {
+        return true
+    }
+    if nb.len() > haystack.len() {
+        return false
+    }
+    let i = 0
+    while i + nb.len() <= haystack.len() {
+        let same = true
+        let j = 0
+        while j < nb.len() {
+            if haystack[i + j] != nb[j] {
+                same = false
+                break
+            }
+            j += 1
+        }
+        if same {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+test "new writes a native blood ui project" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-new")?
+        defer std.test.TempDir.close_quiet(move t)
+        let dir = std.test.TempDir.path(t)
+        let app = std.path.join(dir, "demo")
+        let out = new_app(app, build_test_cfg(), false)?
+        assert out == app
+        let manifest = read_text(std.path.join(app, "package.blood"))?
+        assert manifest.contains("name: \"mybloodapp\"")
+        assert manifest.contains("entry: \"mybloodapp.main\"")
+        assert manifest.contains("name: \"ui.app\"")
+        assert manifest.contains("blood_ui_live_relayout_cb")
+        let main = read_text(std.path.join(app, "main.blood"))?
+        assert main.contains("namespace mybloodapp")
+        assert main.contains("ui.app.run(\"My Blood App\"")
+        assert main.contains("provide { ui.WindowHost }")
+        let config = read_text(std.path.join(app, "eletrocromo.json"))?
+        assert config.contains("\"package_id\": \"br.tec.lew.mybloodapp\"")
+        assert config.contains("\"go_main\": \".\"")
+        assert exists(std.path.join(app, ".gitignore"))?
+        assert exists(std.path.join(app, "README.md"))?
+        let failed = try {
+            let _ = new_app(app, build_test_cfg(), false)?
+            false
+        } catch {
+            Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+        }
+        assert failed
+        let _ = new_app(app, build_test_cfg(), true)?
+        assert read_text(std.path.join(app, "package.blood"))?.contains("mybloodapp")
+    }
+}
+
+test "create scaffolds mac ios and android blood hosts" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-create")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let cfg = build_test_cfg()
+        cfg.capabilities = Capabilities {
+            url: .Some(URLCap { schemes: ["myapp"] }),
+            files: .Some(FilesCap { types: [FileType { ext: ".md", mime: "text/markdown" }] }),
+            share: false,
+        }
+        let mac = std.path.join(base, "Demo.app")
+        let _ = create_mac(cfg, mac, false)?
+        let plist = read_text(std.path.join(mac, "Contents/Info.plist"))?
+        assert plist.contains("<string>br.tec.lew.mybloodapp</string>")
+        assert plist.contains("<string>My Blood App</string>")
+        assert plist.contains("<string>1.2.3</string>")
+        assert exists(std.path.join(mac, "Contents/MacOS"))?
+
+        let ios = std.path.join(base, "ios-host")
+        let _ = create_ios(cfg, ios, false)?
+        let ios_plist = read_text(std.path.join(ios, "Info.plist"))?
+        assert ios_plist.contains("LSRequiresIPhoneOS")
+        assert ios_plist.contains("CFBundleURLTypes")
+        assert ios_plist.contains("myapp")
+        assert ios_plist.contains("CFBundleDocumentTypes")
+        let yml = read_text(std.path.join(ios, "project.yml"))?
+        assert yml.contains("PRODUCT_BUNDLE_IDENTIFIER: br.tec.lew.mybloodapp")
+        assert yml.contains("PRODUCT_NAME: My-Blood-App")
+        assert yml.contains("-lBloodApp")
+        assert exists(std.path.join(ios, "README.md"))?
+
+        let android = std.path.join(base, "android-host")
+        let _ = create_android(cfg, android, false)?
+        let manifest = read_text(std.path.join(android, "AndroidManifest.xml"))?
+        assert manifest.contains("package=\"br.tec.lew.mybloodapp\"")
+        assert manifest.contains("android.app.NativeActivity")
+        assert manifest.contains("android:value=\"mybloodapp\"")
+        assert manifest.contains("android:scheme=\"myapp\"")
+        assert manifest.contains("android:mimeType=\"text/markdown\"")
+
+        let unknown = try { let _ = scaffold("plan9", cfg, std.path.join(base, "x"), true)?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+        assert unknown
+    }
+}
+
+test "build linux wraps a blood binary with appimage trailer" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-linux")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let bin = std.path.join(base, "app.bin")
+        write_text(bin, "ELF-DUMMY")?
+        let out = std.path.join(base, "Demo.AppImage")
+        let opts = BuildOptions { release: true, binary: bin, app: "", lib: "", out: out.clone() }
+        let built = build_linux(build_test_cfg(), base, opts)?
+        assert built == out
+        let raw = read_bytes(built)?
+        assert raw.len() > 20
+        assert raw[0] == 'E' && raw[3] == '-'
+        let n = raw.len()
+        assert raw[n - 4] == 'L' && raw[n - 3] == 'K' && raw[n - 2] == 'A' && raw[n - 1] == 'I'
+        assert bytes_have(raw, ".lewkit-app")
+        assert bytes_have(raw, "br.tec.lew.mybloodapp")
+    }
+}
+
+test "build macos creates app bundle from binary" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-macos")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let bin = std.path.join(base, "app.bin")
+        write_text(bin, "MACHO-DUMMY")?
+        let out = std.path.join(base, "My Blood App.app")
+        let opts = BuildOptions { release: true, binary: bin, app: "", lib: "", out: out.clone() }
+        let built = build_macos(build_test_cfg(), base, opts)?
+        let exe = read_text(std.path.join(built, "Contents/MacOS/My-Blood-App"))?
+        assert exe == "MACHO-DUMMY"
+        let plist = read_text(std.path.join(built, "Contents/Info.plist"))?
+        assert plist.contains("br.tec.lew.mybloodapp")
+        assert plist.contains("My Blood App")
+        assert plist.contains("1.2.3")
+    }
+}
+
+test "build windows copies binary to exe" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-windows")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let bin = std.path.join(base, "app.bin")
+        write_text(bin, "PE-DUMMY")?
+        let out = std.path.join(base, "My Blood App.exe")
+        let opts = BuildOptions { release: true, binary: bin, app: "", lib: "", out: out.clone() }
+        let built = build_windows(build_test_cfg(), base, opts)?
+        assert read_text(built)? == "PE-DUMMY"
+    }
+}
+
+test "package ios packs an app bundle into ipa" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-ipa")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let app = std.path.join(base, "Demo.app")
+        make_dir_all(std.path.join(app, "Frameworks"))?
+        write_text(std.path.join(app, "Info.plist"), "plist")?
+        write_text(std.path.join(app, "Frameworks/lib.txt"), "lib")?
+        let out = std.path.join(base, "Demo.ipa")
+        let built = package_ipa(app, out)?
+        assert built == out
+        let raw = read_bytes(built)?
+        assert raw.len() > 4 && raw[0] == 'P' && raw[1] == 'K'
+        assert bytes_have(raw, "Payload/Demo.app/Info.plist")
+        assert bytes_have(raw, "Payload/Demo.app/Frameworks/lib.txt")
+        let opts = BuildOptions { release: true, binary: "", app: app, lib: "", out: out.clone() }
+        assert build_ios(build_test_cfg(), base, opts)? == out
+    }
+}
+
+test "package android assembles native activity apk" {
+    provide { std.sys.Host } {
+        if find_android_aapt2() is .None || find_android_jar() is .None {
+            return
+        }
+        let t = std.test.TempDir.with_prefix("ba-apk")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let lib = std.path.join(base, "libmybloodapp.so")
+        write_bytes(lib, std.bytes.of_str("ELF-ANDROID-DUMMY"))?
+        let out = std.path.join(base, "MyBlood.apk")
+        let built = package_android(build_test_cfg(), base, lib, out)?
+        assert built == out
+        let raw = read_bytes(built)?
+        assert raw.len() > 4 && raw[0] == 'P' && raw[1] == 'K'
+        assert bytes_have(raw, "AndroidManifest.xml")
+        assert bytes_have(raw, "lib/arm64-v8a/libmybloodapp.so")
+        let opts = BuildOptions { release: true, binary: "", app: "", lib: lib, out: out.clone() }
+        assert build_android(build_test_cfg(), base, opts)? == out
+    }
+}
+
+test "build target dispatch and artifact naming" {
+    provide { std.sys.Host } {
+        let cfg = build_test_cfg()
+        assert default_artifact_path("/w", cfg, "linux", "amd64") == "/w/dist/My-Blood-App_linux_amd64.AppImage"
+        assert default_artifact_path("/w", cfg, "macos", "arm64") == "/w/dist/My-Blood-App.app"
+        assert default_artifact_path("/w", cfg, "ios", "arm64") == "/w/dist/My-Blood-App_ios_arm64.ipa"
+        assert default_artifact_path("/w", cfg, "android", "arm64") == "/w/dist/My-Blood-App_android_arm64.apk"
+        assert default_artifact_path("/w", cfg, "windows", "amd64") == "/w/dist/My-Blood-App_windows_amd64.exe"
+        let opts = BuildOptions.default()
+        let bad = try { let _ = build_target("plan9", cfg, "/tmp", opts)?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+        assert bad
+    }
+}
+
+test "regular build without binary on linux fails on missing project" {
+    provide { std.sys.Host } {
+        let t = std.test.TempDir.with_prefix("ba-missing")?
+        defer std.test.TempDir.close_quiet(move t)
+        let base = std.test.TempDir.path(t)
+        let opts = BuildOptions.default()
+        let failed = try {
+            let _ = build_linux(build_test_cfg(), base, opts)?
+            false
+        } catch {
+            Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true,
+        }
+        assert failed
+    }
+}

@@ -1,0 +1,35 @@
+// Elm: two buttons that add and subtract an integer.
+// Port of lewkit's examples/app/elm to a native Blood UI app.
+namespace examples_elm
+
+@derive(Copy, Eq) pub enum Msg { Add(i64) }
+
+@derive(Copy) pub struct State {
+    value: i64 = 0
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let big = v.style(ui.Style { font: ui.Font.sized(52.0, ui.FACE_SEMIBOLD) })
+    let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    v.col("root", ui.Box { gap: 16.0, align: .Center, style: root }) { mut v =>
+        v.text("value", "${s.value}", big)
+        v.row("buttons", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "add", "+1", btn, .Dark, Msg.Add(1))
+            ui.kit.button(mut v, "sub", "−1", btn, .Dark, Msg.Add(-1))
+        }
+        v.text("hint", "Two buttons. One integer.", ui.StyleId.none())
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Add(delta) => s.value += delta
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Elm", 400.0, 240.0, State {}, draw, on)
+    }
+}

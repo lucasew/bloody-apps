@@ -1,0 +1,43 @@
+// Notepad: edit an in-memory text buffer.
+// Port of lewkit's examples/app/notepad to a native Blood UI app.
+namespace examples_notepad
+
+@derive(Eq, Show) pub enum Msg { Set { value: str }, Clear }
+
+pub struct State {
+    body: str = "type here"
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    v.col("root", ui.Box { gap: 10.0, style: root, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.text("title", "untitled", title)
+            v.space()
+            v.text("count", "${s.body.len()} chars", ui.StyleId.none())
+        }
+        v.field("body", "Note", s.body, ui.FieldSpec { w: .Fill, h: .Fixed(34.0) }, |move value| Msg.Set { value })
+        rowwrap_actions(mut v, s)
+    }
+}
+
+fn rowwrap_actions(mut v: ui.View<Msg>, s: State) {
+    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }, .Dark, Msg.Clear)
+        v.text("preview", s.body, ui.StyleId.none())
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Set { value } => s.body = value
+        Msg.Clear => s.body = ""
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Notepad", 640.0, 480.0, State {}, draw, on)
+    }
+}

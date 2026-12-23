@@ -1,0 +1,111 @@
+namespace bloody_apps
+
+/// Filesystem-safe Xcode PRODUCT_NAME / executable stem.
+pub fn product_name(package_id: str, app_name: str) -> str {
+    let name = std.text.with_capacity(app_name.trim().len())
+    for c in app_name.trim().chars() {
+        if c == ' ' {
+            std.text.push_byte(mut name, '-')
+        } else if c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 128 {
+            std.text.push_scalar(mut name, c)
+        }
+    }
+    let start = 0
+    while start < name.len() && (name.byte(start) == '-' || name.byte(start) == '_') {
+        start += 1
+    }
+    let end = name.len()
+    while end > start && (name.byte(end - 1) == '-' || name.byte(end - 1) == '_') {
+        end -= 1
+    }
+    let trimmed: view str = name[start..end]
+    if trimmed.len() > 0 {
+        return trimmed.to_owned()
+    }
+    let parts = package_id.split(".")
+    let last = parts[parts.len() - 1]
+    if last.len() == 0 {
+        return "App"
+    }
+    last.clone()
+}
+
+/// Gradle rootProject.name: app name when it is simple, else last package label.
+pub fn root_project_name(package_id: str, app_name: str) -> str {
+    let name = std.text.with_capacity(app_name.trim().len())
+    for c in app_name.trim().chars() {
+        if c == ' ' {
+            std.text.push_byte(mut name, '-')
+        } else if c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+            std.text.push_scalar(mut name, c)
+        }
+    }
+    if name.len() > 0 {
+        return name
+    }
+    let parts = package_id.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+pub fn file_base(path: str) -> str {
+    let slash = std.text.rfind(path, "/") catch { std.NotFound {} => path.len() }
+    if slash >= path.len() {
+        return path.clone()
+    }
+    path[slash + 1..path.len()].clone()
+}
+
+pub fn package_path(package_id: str) -> str {
+    std.text.replace(package_id, ".", "/")
+}
+
+/// Blood package identifier derived from the last package-id label (or app name).
+pub fn package_name(package_id: str, app_name: str) -> str {
+    let parts = package_id.split(".")
+    let raw = if parts.len() > 0 && parts[parts.len() - 1].len() > 0 { parts[parts.len() - 1] } else { app_name }
+    let out = std.text.with_capacity(raw.len())
+    for c in raw.chars() {
+        if c < 128 {
+            let b = c.to_u8()
+            let lower = std.text.ascii_lower(b)
+            let keep = (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') || lower == '_'
+            if keep {
+                std.text.push_byte(mut out, lower)
+            } else {
+                std.text.push_byte(mut out, '_')
+            }
+        } else {
+            std.text.push_byte(mut out, '_')
+        }
+    }
+    if out.len() == 0 {
+        return "app"
+    }
+    if out.byte(0) >= '0' && out.byte(0) <= '9' {
+        return "app_${out}"
+    }
+    out
+}
+
+/// Default macOS/iOS bundle path: dist/<app_name>.app under cwd.
+pub fn default_out_app(app_name: str, cwd: str) -> str {
+    let name = app_name.trim()
+    let stripped = std.text.strip_suffix(name, ".app") catch { std.NotFound {} => name }
+    if stripped.len() == 0 {
+        return std.path.join(std.path.join(cwd, "dist"), "App.app")
+    }
+    std.path.join(std.path.join(cwd, "dist"), "${stripped}.app")
+}
+
+/// Default APK path: dist/<last-label>-debug.apk under cwd.
+pub fn default_out_apk(package_id: str, cwd: str) -> str {
+    let parts = package_id.split(".")
+    let last = parts[parts.len() - 1]
+    std.path.join(std.path.join(cwd, "dist"), "${last}-debug.apk")
+}
+
+pub fn default_out_linux(app_name: str, cwd: str) -> str {
+    let name = app_name.trim()
+    let product = if name.len() == 0 { "App" } else { name }
+    std.path.join(std.path.join(cwd, "dist"), "${product}.AppImage")
+}

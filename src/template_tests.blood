@@ -1,0 +1,55 @@
+namespace bloody_apps
+
+test "template renders fields and printf quote" {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.demo"
+    cfg.app_name = "My \"App\""
+    cfg.version_name = "1.2.3"
+    cfg.version_code = 4
+    let data = render_data(move cfg)
+    let out = render_template("id={{.PackageID}} name={{.AppName}} q={{.AppName | printf \"%q\"}} code={{.VersionCode}}", data)?
+    assert out == "id=br.tec.lew.demo name=My \"App\" q=\"My \\\"App\\\"\" code=4"
+}
+
+test "template condition false trims whitespace" {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.demo"
+    cfg.app_name = "Demo"
+    cfg.version_name = "1.0.0"
+    cfg.version_code = 1
+    let data = render_data(move cfg)
+    let out = render_template("base\n{{- if .EmbedShare}}\nshare {{.ShareProduct}}\n{{- end}}\nafter\n", data)?
+    assert out == "base\nafter\n"
+}
+
+test "template condition true expands share block" {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.demo"
+    cfg.app_name = "Demo"
+    cfg.version_name = "1.0.0"
+    cfg.version_code = 1
+    cfg.capabilities.share = true
+    let data = render_data(move cfg)
+    assert data.embed_share
+    let out = render_template("base\n{{- if .EmbedShare}}\nshare {{.ShareProduct}}\n{{- end}}\nafter\n", data)?
+    assert out == "base\nshare DemoShare\nafter\n"
+}
+
+test "template render file strips tmpl suffix" {
+    let cfg = Config.empty()
+    cfg.package_id = "br.tec.lew.demo"
+    cfg.app_name = "Demo"
+    cfg.version_name = "1.0.0"
+    cfg.version_code = 1
+    let data = render_data(move cfg)
+    let rendered = render_file("Info.plist.tmpl", "<id>{{.PackageID}}</id>", data)?
+    assert rendered.0 == "Info.plist"
+    assert rendered.1 == "<id>br.tec.lew.demo</id>"
+    let static = render_file("Contents.json", "{}", data)?
+    assert static.0 == "Contents.json"
+    assert static.1 == "{}"
+}
+
+test "template go quote escapes control characters" {
+    assert go_quote("a\nb\tc\\d\"e") == "\"a\\nb\\tc\\\\d\\\"e\""
+}

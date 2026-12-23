@@ -1,0 +1,39 @@
+// Counter: increment, decrement, and reset an integer.
+// Port of lewkit's examples/app/counter to a native Blood UI app.
+namespace examples_counter
+
+@derive(Copy, Eq) pub enum Msg { Inc, Dec, Reset }
+
+@derive(Copy) pub struct State {
+    count: i64 = 0
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let big = v.style(ui.Style { font: ui.Font.sized(56.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0 }
+    v.col("root", ui.Box { gap: 12.0, align: .Center, style: root }) { mut v =>
+        v.text("title", "Counter", muted)
+        v.text("count", "${s.count}", big)
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "dec", "−", btn, .Dark, Msg.Dec)
+            ui.kit.button(mut v, "inc", "+", btn, .Dark, Msg.Inc)
+        }
+        ui.kit.button(mut v, "reset", "reset", ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0 }, .Dark, Msg.Reset)
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Inc => s.count += 1
+        Msg.Dec => s.count -= 1
+        Msg.Reset => s.count = 0
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Counter", 420.0, 320.0, State {}, draw, on)
+    }
+}

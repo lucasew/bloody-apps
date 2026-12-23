@@ -1,0 +1,332 @@
+namespace bloody_apps
+
+const VERSION: str = "0.1.0"
+
+pub fn usage_text() -> str {
+    "bloody-apps - build native Blood apps and package them for every desktop/mobile host\n\nusage: bloody-apps <command> [options]\n\ncommands:\n  new PATH             create a native Blood UI app project (pkg/ui)\n  build TARGET         build and package a Blood app: linux, macos, ios, android, windows\n  show                 print the resolved application config as JSON\n  desktop              print the FreeDesktop entry for a Linux build\n  create HOST          scaffold a host directory: mac, ios, android\n  version              print the version\n  help                 print this help\n\nshared options:\n  --dir DIR            app directory (default: .)\n  --config PATH        eletrocromo.json or a directory containing it\n  --id APP_ID          reverse-domain package id (default: br.tec.lew.<dir>)\n  --name APP_NAME      display name\n  --version VERSION    version name\n  --entry ENTRY        provider:ref entry (go:, static:, astro:)\n  --main DIR           project directory override\n  --icon PATH          app icon (PNG or ICNS)\n\nbuild options:\n  --out PATH           output artifact path (default: dist/<artifact>)\n  --binary PATH        use an existing executable / library instead of building with Blood\n  --app PATH           package an existing macOS/iOS .app into .ipa\n  --lib PATH           package an existing Android .so into .apk\n  --dev                build Blood in dev mode (default: --release)\n\ncreate options:\n  --out DIR            destination host directory (default: dist/<name>)\n  --force              replace an existing non-empty directory\n"
+}
+
+fn print_text(text: str) -> () needs { std.sys.Stdio } fails { Error } {
+    try { std.sys.Stdio.write_out(text)? } catch {
+        std.sys.IoError { kind, path } => fail error_io(kind, path),
+    }
+}
+
+priv struct Parsed {
+    pub spec: Spec
+    pub force: bool
+    pub out: str
+    pub host: str
+    pub binary: str
+    pub app: str
+    pub lib: str
+    pub release: bool
+    pub help: bool
+}
+
+priv fn empty_parsed() -> Parsed {
+    Parsed { spec: Spec.empty(), force: false, out: "", host: "", binary: "", app: "", lib: "", release: true, help: false }
+}
+
+priv fn split_flag(arg: str) -> (str, Option<str>) {
+    let eq = std.text.find(arg, "=") catch { std.NotFound {} => arg.len() }
+    if eq < arg.len() {
+        (arg[..eq].clone(), .Some(arg[eq + 1..].clone()))
+    } else {
+        (arg.clone(), .None)
+    }
+}
+
+priv fn parse_flags(args: Vec<str>, start: u64, allow_positional: bool) -> Parsed fails { Error } {
+    let parsed = empty_parsed()
+    let i = start
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--force" || arg == "-f" {
+            parsed.force = true
+            i += 1
+            continue
+        }
+        if arg == "--dev" {
+            parsed.release = false
+            i += 1
+            continue
+        }
+        if arg == "--release" {
+            parsed.release = true
+            i += 1
+            continue
+        }
+        if arg == "-h" || arg == "--help" {
+            parsed.help = true
+            i += 1
+            continue
+        }
+        if !std.text.starts_with(arg, "-") {
+            if allow_positional && parsed.host.len() == 0 {
+                parsed.host = arg.clone()
+                i += 1
+                continue
+            }
+            fail .Usage { message: "unexpected argument: $arg" }
+        }
+        let split = split_flag(arg)
+        let name = split.0
+        let inline = split.1
+        let value = match inline {
+            .Some(v) => v,
+            .None => {
+                i += 1
+                if i >= args.len() {
+                    fail .Usage { message: "missing value for $name" }
+                }
+                args[i].clone()
+            },
+        }
+        match name {
+            "--dir" => parsed.spec.dir = value,
+            "--config" => parsed.spec.config = value,
+            "--id" => parsed.spec.id = value,
+            "--name" => parsed.spec.name = value,
+            "--version" => parsed.spec.version = value,
+            "--entry" => parsed.spec.entry = value,
+            "--main" => parsed.spec.go_main = value,
+            "--icon" => parsed.spec.icon = value,
+            "--out" => parsed.out = value,
+            "--binary" => parsed.binary = value,
+            "--app" => parsed.app = value,
+            "--lib" => parsed.lib = value,
+            _ => fail .Usage { message: "unknown flag: $name" },
+        }
+        i += 1
+    }
+    parsed
+}
+
+priv fn load_from_parsed(parsed: Parsed) -> (Config, str) needs { std.sys.Host } fails { Error } {
+    parsed.spec.load()?
+}
+
+fn sanitize_ident(raw: str) -> str {
+    let base = file_base(trim_slash(raw))
+    let out = std.text.with_capacity(base.len())
+    for c in base.chars() {
+        if c < 128 {
+            let b = std.text.ascii_lower(c.to_u8())
+            let keep = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+            if keep {
+                std.text.push_byte(mut out, b)
+            } else {
+                std.text.push_byte(mut out, '_')
+            }
+        } else {
+            std.text.push_byte(mut out, '_')
+        }
+    }
+    if out.len() == 0 {
+        return "app"
+    }
+    if out.byte(0) >= '0' && out.byte(0) <= '9' {
+        return "app_${out}"
+    }
+    out
+}
+
+priv fn trim_slash(raw: str) -> str {
+    let out = raw.trim()
+    if out.len() <= 1 {
+        return out.clone()
+    }
+    let end = out.len()
+    while end > 0 && out.byte(end - 1) == '/' {
+        end -= 1
+    }
+    if end == 0 {
+        return "/"
+    }
+    out[..end].clone()
+}
+
+priv fn fill_identity(cfg: Config, base: str) -> Config {
+    let out = cfg.clone()
+    if out.package_id.trim().len() == 0 {
+        let ident = sanitize_ident(base)
+        out.package_id = "br.tec.lew.${ident}"
+    }
+    if out.app_name.trim().len() == 0 {
+        out.app_name = ident_title(base)
+    }
+    out
+}
+
+fn ident_title(raw: str) -> str {
+    let base = file_base(trim_slash(raw))
+    if base.len() == 0 {
+        return "App"
+    }
+    base.clone()
+}
+
+priv fn run_new(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, true)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    let path = trim_slash(parsed.host)
+    if path.len() == 0 {
+        fail .Required { message: "new requires PATH" }
+    }
+    let cfg = Config.empty()
+    let ident = sanitize_ident(path)
+    if parsed.spec.id.trim().len() > 0 {
+        cfg.package_id = parsed.spec.id.trim().clone()
+    } else {
+        cfg.package_id = "br.tec.lew.${ident}"
+    }
+    if parsed.spec.name.trim().len() > 0 {
+        cfg.app_name = parsed.spec.name.trim().clone()
+    } else {
+        cfg.app_name = ident_title(path)
+    }
+    if parsed.spec.version.trim().len() > 0 {
+        cfg.version_name = parsed.spec.version.trim().clone()
+    } else {
+        cfg.version_name = "0.1.0"
+    }
+    cfg.version_code = 1
+    cfg.go_main = "."
+    let out = new_app(path, cfg, parsed.force)?
+    print_text("$out\n")?
+    0
+}
+
+priv fn run_show(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, false)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    let loaded = load_from_parsed(parsed)?
+    let cfg = loaded.0
+    let base = loaded.1
+    let generator = if cfg.generator.len() > 0 { cfg.generator.clone() } else { "bloody-apps" }
+    let shown = cfg
+    shown.go_main = std.path.relative(base, shown.go_main)
+    if shown.go_main.len() == 0 {
+        shown.go_main = "[outside base]"
+    }
+    print_text(encode_host_config_json(shown, generator))?
+    0
+}
+
+priv fn run_create(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, true)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    if parsed.host.len() == 0 {
+        fail .Usage { message: "create requires a host: mac, ios, or android" }
+    }
+    let loaded = load_from_parsed(parsed)?
+    let cfg = fill_identity(loaded.0, loaded.1)
+    let base = loaded.1
+    let out = if parsed.out.trim().len() > 0 {
+        parsed.out.clone()
+    } else {
+        let target = if parsed.host.trim() == "mac" || parsed.host.trim() == "macos" { "macos" } else if parsed.host.trim() == "ios" { "ios" } else { "android" }
+        let arch = host_arch()
+        absolute(default_artifact_path(absolute(base)?, cfg, target, arch))?
+    }
+    let created = scaffold(parsed.host, cfg, out, parsed.force)?
+    print_text("$created\n")?
+    0
+}
+
+priv fn run_desktop(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, false)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    let loaded = load_from_parsed(parsed)?
+    let desktop = desktop_for_config(loaded.0)
+    print_text(desktop)?
+    0
+}
+
+priv fn run_build(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, true)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    let target = if parsed.host.len() == 0 && args[0] == "package-linux" { "linux" } else { parsed.host.clone() }
+    if target.len() == 0 {
+        fail .Usage { message: "build requires a target: linux, macos, ios, android, windows" }
+    }
+    let loaded = load_from_parsed(parsed)?
+    let base = absolute(loaded.1)?
+    let cfg = fill_identity(loaded.0, base)
+    let opts = BuildOptions.default()
+    opts.release = parsed.release
+    opts.binary = parsed.binary
+    opts.app = parsed.app
+    opts.lib = parsed.lib
+    opts.out = parsed.out
+    let built = build_target(target, cfg, base, opts)?
+    print_text("$built\n")?
+    0
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    if args.len() < 1 {
+        print_text(usage_text())?
+        return 2
+    }
+    let command = args[0]
+    if command == "help" || command == "--help" || command == "-h" {
+        print_text(usage_text())?
+        return 0
+    }
+    if command == "version" || command == "--version" || command == "-V" {
+        print_text("bloody-apps $VERSION\n")?
+        return 0
+    }
+    match command {
+        "new" | "init" => run_new(args)?,
+        "build" | "package" => run_build(args)?,
+        "show" => run_show(args)?,
+        "create" | "scaffold" => run_create(args)?,
+        "desktop" => run_desktop(args)?,
+        "package-linux" => run_build(args)?,
+        _ => fail .Usage { message: "unknown command: $command" },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    try {
+        dispatch(args)?
+    } catch {
+        Error.Io { message } => { write_failure(message); 1 },
+        Error.Json { message } => { write_failure(message); 1 },
+        Error.Invalid { message } => { write_failure(message); 2 },
+        Error.NotFound { message } => { write_failure(message); 1 },
+        Error.AlreadyExists { message } => { write_failure(message); 1 },
+        Error.Required { message } => { write_failure(message); 2 },
+        Error.Unsupported { message } => { write_failure(message); 2 },
+        Error.Usage { message } => { write_failure(message); 2 },
+    }
+}
+
+priv fn write_failure(message: str) -> () needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bloody-apps: $message\n")
+}
+
+test "usage text names the commands" {
+    assert usage_text().contains("new")
+    assert usage_text().contains("build")
+    assert usage_text().contains("android")
+}
