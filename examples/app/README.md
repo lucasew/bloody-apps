@@ -23,11 +23,40 @@ blood run --release
 Or package it with the repo CLI from the example directory:
 
 ```bash
-mise exec -- ../../../dist/bloody-apps build linux   # or macos / windows / android / ios
+mise exec -- ../../../dist/bloody-apps build   # current host target
 ```
 
 From the repo root you can check all examples at once:
 
 ```bash
 mise run examples
+```
+
+Cross-building macOS from any host is done by the CLI itself using the Zig toolchain pinned by mise:
+
+```bash
+mise exec -- ./dist/bloody-apps build --dir examples/app/basic macos
+```
+
+## Targets
+
+Targets use eletrocromo notation `<os>-<arch>-<medium>` and default to the current
+host target when omitted. Examples:
+
+```bash
+mise exec -- ../../../dist/bloody-apps build
+mise exec -- ../../../dist/bloody-apps build linux-amd64-appimage
+mise exec -- ../../../dist/bloody-apps build darwin-arm64-app
+mise exec -- ../../../dist/bloody-apps build windows-amd64-exe
+mise exec -- ../../../dist/bloody-apps build android-arm64-apk
+mise exec -- ../../../dist/bloody-apps build ios-arm64-ipa
+```
+
+`run` builds and launches the app on the matching target: foreground on Linux and
+Windows, `adb install -r` plus `am start` on Android, `open` for macOS `.app`, and
+`xcrun simctl` for the iOS simulator `.app` (`ios-arm64-app`). Extra program
+arguments go after `--`:
+
+```bash
+mise exec -- ../../../dist/bloody-apps run linux-amd64-appimage -- --demo
 ```

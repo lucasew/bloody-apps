@@ -279,7 +279,7 @@ pub fn create_ios(cfg: Config, out_dir: str, force: bool) -> str needs { std.sys
     write_text(std.path.join(out, "project.yml"), ios_project_yml(resolved))?
     make_dir_all(std.path.join(out, "Sources"))?
     make_dir_all(std.path.join(out, "lib"))?
-    let readme = "# ${resolved.app_name} (Blood iOS host)\n\n1. Build the Blood static library:\n\n   blood build --release --emit staticlib --target ios-arm64 --emit-header lib/BloodApp.h -o lib/libBloodApp.a\n\n2. Copy host adapters from the Blood checkout into Sources/:\n   pkg/ui/ios/BloodViewController.{h,m}, pkg/ui/mac/metal_mac.m, and their headers.\n\n3. Generate and build the Xcode project:\n\n   xcodegen generate\n   xcodebuild -project ${product_name(resolved.package_id, resolved.app_name)}.xcodeproj -scheme ${product_name(resolved.package_id, resolved.app_name)} -sdk iphoneos -configuration Release\n\n4. Pack the resulting .app into an .ipa with `bloody-apps build ios --dir . --app <path>.app`.\n"
+    let readme = "# ${resolved.app_name} (Blood iOS host)\n\n1. Build the Blood static library:\n\n   blood build --release --emit staticlib --target ios-arm64 --emit-header lib/BloodApp.h -o lib/libBloodApp.a\n\n2. Copy host adapters from the Blood checkout into Sources/:\n   pkg/ui/ios/BloodViewController.{h,m}, pkg/ui/mac/metal_mac.m, and their headers.\n\n3. Generate and build the Xcode project:\n\n   xcodegen generate\n   xcodebuild -project ${product_name(resolved.package_id, resolved.app_name)}.xcodeproj -scheme ${product_name(resolved.package_id, resolved.app_name)} -sdk iphoneos -configuration Release\n\n4. Pack the resulting .app into an .ipa with `bloody-apps build ios-arm64-ipa --dir . --app <path>.app`.\n"
     write_text(std.path.join(out, "README.md"), readme)?
     out
 }
@@ -289,7 +289,7 @@ pub fn create_android(cfg: Config, out_dir: str, force: bool) -> str needs { std
     let resolved = with_defaults(cfg.clone(), ".")?
     let out = prepare_out_dir(out_dir, force)?
     write_text(std.path.join(out, "AndroidManifest.xml"), android_manifest(resolved))?
-    let readme = "# ${resolved.app_name} (Blood Android host)\n\nThe manifest declares a code-less NativeActivity that loads lib${package_name(resolved.package_id, resolved.app_name)}.so (ANativeActivity_onCreate).\n\nBuild and pack an APK with:\n\n  bloody-apps build android --dir . --lib <path>/lib${package_name(resolved.package_id, resolved.app_name)}.so\n\n`build android` asks Blood for an android-arm64 cdylib and uses Android SDK build-tools (aapt2) plus the zip tool.\nSet ANDROID_HOME or ANDROID_SDK_ROOT, and ANDROID_NDK_HOME for the Blood cross-compile.\n"
+    let readme = "# ${resolved.app_name} (Blood Android host)\n\nThe manifest declares a code-less NativeActivity that loads lib${package_name(resolved.package_id, resolved.app_name)}.so (ANativeActivity_onCreate).\n\nBuild and pack an APK with:\n\n  bloody-apps build android-arm64-apk --dir . --lib <path>/lib${package_name(resolved.package_id, resolved.app_name)}.so\n\nThe APK is written entirely in Blood: the binary Android XML manifest and stored ZIP are generated in-process, with no aapt2, zip, or zipalign dependency. Without --lib, Blood builds an android-arm64 cdylib first (set ANDROID_NDK_HOME for that cross-compile).\n"
     write_text(std.path.join(out, "README.md"), readme)?
     out
 }

@@ -3,15 +3,21 @@
 Write native apps in Blood and package them for Linux, macOS, Windows, iOS, and Android.
 
 `new` creates a real Blood UI project using Blood's own `pkg/ui` and `ui.app` APIs.
-`build` compiles it with `blood build` and wraps the result in the target artifact:
+`build` compiles it with `blood build` and wraps the result in the target artifact.
+Targets use eletrocromo notation: `<os>-<arch>-<medium>`, for example `ios-arm64-ipa`.
+Partial forms such as `android`, `linux-arm64`, or `linux-arm64-appimage` are accepted,
+and an omitted target defaults to the current host target.
 
 | Target | Output | Notes |
 | --- | --- | --- |
-| `linux` | `dist/<product>_linux_<arch>.AppImage` | Blood binary + FreeDesktop `.desktop`, PNG icon, and `.lewkit-app` trailer |
-| `macos` | `dist/<product>.app` | `Contents/Info.plist`, `Contents/MacOS/<product>`, optional `.icns`; ad-hoc `codesign` on macOS |
-| `windows` | `dist/<product>_windows_<arch>.exe` | Built with Blood on Windows, or pass `--binary` |
-| `ios` | `dist/<product>_ios_<arch>.ipa` | Packs an existing `.app` with `--app` into `Payload/<product>.app`; without `--app` builds a Blood static library + XcodeGen host on macOS |
-| `android` | `dist/<product>_android_<arch>.apk` | Packages a Blood/native `.so` with `--lib` using `aapt2`, `zip`, and `zipalign`; without `--lib` builds an `android-arm64` Blood cdylib |
+| `linux-<arch>-appimage` | `dist/<product>_linux_<arch>.AppImage` | Blood binary + FreeDesktop `.desktop`, PNG icon, and `.lewkit-app` trailer |
+| `darwin-<arch>-app` | `dist/<product>_darwin_<arch>.app` | `Contents/Info.plist`, `Contents/MacOS/<product>`, optional `.icns`; ad-hoc `codesign` on macOS |
+| `windows-<arch>-exe` | `dist/<product>_windows_<arch>.exe` | Built with Blood on Windows, or pass `--binary` |
+| `ios-<arch>-ipa` | `dist/<product>_ios_<arch>.ipa` | Packs an existing `.app` with `--app` into `Payload/<product>.app`; without `--app` builds a Blood static library + XcodeGen host on macOS |
+| `ios-<arch>-app` | `dist/<product>_ios_<arch>.app` | Simulator `.app` bundle; `run` uses `xcrun simctl` |
+| `android-<arch>-apk` | `dist/<label>_android_<arch>.apk` | Pure Blood packaging: binary Android XML manifest + stored ZIP written in-process; `<label>` is the last package-id segment |
+
+Architectures are `amd64` or `arm64`. Mobile OS targets without an arch default to `arm64`.
 
 ## Requirements
 
@@ -21,13 +27,28 @@ The repo pins its toolchain in `mise.toml`:
 mise install
 ```
 
-Tools: `github:anomalyco/blood@0.0.19` and `conda:clang@23.1.7`.
+Tools: `github:anomalyco/blood@0.0.19`, `conda:clang@23.1.7`, and `zig@0.15.2`.
 
-Extra host tools are detected when needed:
+Packaging is self-contained inside Blood: Linux AppImage trailers, macOS/iOS bundles,
+the IPA stored ZIP, the Android binary Android XML manifest, and the APK stored ZIP
+are all generated in-process. Android packaging does not need `aapt2`, `android.jar`,
+`zip`, or `zipalign`.
 
-- **Android APK**: Android SDK `build-tools` (`aapt2`, `zipalign`) and a platform `android.jar`, found through `ANDROID_HOME` / `ANDROID_SDK_ROOT` or mise's Android SDK install. The `zip` command must be on `PATH`. Cross-compiling the Blood cdylib needs an Android NDK (`ANDROID_NDK_HOME`).
-- **iOS IPA**: packing an existing `.app` needs nothing extra; building from source needs macOS with Xcode, `xcodegen`, and the Blood iOS SDK (`BLOOD_IOS_SDK`).
-- **macOS `.app`**: packing an existing binary works anywhere with `--binary`; building from source needs macOS with Blood and the Metal/Cocoa tools.
+`build` can package every target in the host matrix from any Linux host without
+platform SDKs:
+
+- **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc.
+- **macOS `amd64`/`arm64` `.app`**: pure-Blood FFI WindowHost using `@objc` + `dlopen` for AppKit, linked as Mach-O by `zig cc` (no Xcode/SDK on Linux; native macOS builds can still use the system toolchain).
+- **Windows `amd64`/`arm64` `.exe`**: pure-Blood FFI host linked as PE/COFF by `zig cc` with bundled MinGW libs.
+- **Android `arm64` APK**: staged pure-Blood FFI cdylib plus the in-process binary Android XML manifest and stored ZIP; no NDK, `aapt2`, `zip`, or `zipalign`.
+- **iOS `arm64` `.app`/`.ipa`**: host-free bundle/package path; `--app PATH` also packages an existing Xcode `.app` directly.
+
+The CLI stages the app with an embedded pure-Blood FFI host and injects a small
+`mise.build.toml` for `mise exec -E build`, which supplies `BLOOD_CC`, `BLOODY_APPS_ZIGCC`,
+and the stage root through mise instead of a shell wrapper. `BLOOD_CC` points back to the
+`bloody-apps` binary itself, whose self-driver mode translates Blood's compiler/linker
+requests to `zig cc` (target mapping, macOS `libobjc`/Mach-O signing slot, and minimal
+Linux/Windows compatibility stubs). No bash compiler-wrapper script is generated.
 
 ## Quick start
 
@@ -42,14 +63,29 @@ mise exec -- blood check
 mise exec -- blood run --release
 ```
 
-Packaging from the app directory:
+Build and package from the app directory:
 
 ```bash
-../dist/bloody-apps build linux
-../dist/bloody-apps build macos
-../dist/bloody-apps build windows
-../dist/bloody-apps build android --out ../dist/Demo.apk
-../dist/bloody-apps build ios --out ../dist/Demo.ipa    # or --app path/to/Demo.app
+../dist/bloody-apps build                     # current host target
+../dist/bloody-apps build linux-amd64-appimage
+../dist/bloody-apps build linux-arm64-appimage
+../dist/bloody-apps build darwin-amd64-app
+../dist/bloody-apps build darwin-arm64-app
+../dist/bloody-apps build windows-amd64-exe
+../dist/bloody-apps build windows-arm64-exe
+../dist/bloody-apps build android-arm64-apk
+../dist/bloody-apps build ios-arm64-app
+../dist/bloody-apps build ios-arm64-ipa --out ../dist/Demo.ipa    # or --app path/to/Demo.app
+```
+
+Build and run in one command:
+
+```bash
+../dist/bloody-apps run                       # build + run current host target
+../dist/bloody-apps run android-arm64-apk     # adb install -r + am start NativeActivity
+../dist/bloody-apps run darwin-arm64-app      # open the .app bundle
+../dist/bloody-apps run ios-arm64-app         # xcrun simctl install/launch booted simulator
+../dist/bloody-apps run linux-amd64-appimage -- --some-flag value
 ```
 
 Use `--binary PATH` to package a prebuilt binary/library instead of invoking `blood build`
@@ -86,9 +122,13 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
 - Desktop targets produce self-contained artifacts from Blood binaries today.
 - Blood 0.0.19 is pre-alpha. `pkg/ui/android` and `pkg/ui/ios` currently ship the
   surface drivers and host adapters, but the public mobile app entry glue is still
-  evolving. `build android` and `build ios` fully package an existing Blood/native
+  evolving. `build android-<arch>-apk` and `build ios-<arch>-ipa` fully package an existing Blood/native
   library or `.app`; building the mobile runtime from a desktop-only Blood project
   may need the matching Blood host adapter exports for your app.
+- Cross builds use minimal pure-Blood FFI WindowHost backends. The macOS host opens a
+  minimal AppKit window/event loop; the non-Apple hosts are linkage-complete stubs until
+  native window backends land. Use `--binary`, `--lib`, and `--app` to package real
+  native binaries produced on each platform.
 - Windows `.exe` packaging copies the Blood binary; icon/version resource stamping
   is not implemented yet.
 
@@ -108,7 +148,7 @@ mode links cleanly.
 
 ## Examples
 
-Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `ticker`, `elm`, `notepad`, and `tasks`. They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. Run `mise run examples` to lock and check them all, or see `examples/app/README.md` for running and packaging one.
+Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `ticker`, `elm`, `notepad`, and `tasks`. They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. Run `mise run examples` to lock and check them all, build any app with `bloody-apps build`, or see `examples/app/README.md` for running and packaging one.
 
 ## Source map
 
@@ -120,10 +160,13 @@ Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `tic
 | `src/template.blood` | Go-style template subset and render data for generated files |
 | `src/templates_data.blood` | Embedded `templates/app` files for `new` |
 | `src/scaffold.blood` | `new_app` and mac/ios/android host metadata scaffolds, Info.plist and manifest writers |
-| `src/build.blood` | Blood compilation, Linux trailer, macOS bundle, IPA and APK packagers |
-| `src/zip.blood` | Stored ZIP writer used for IPA bundles |
+| `src/build.blood` | Target parsing, pure-FFI cross staging (`mise.build.toml` envs), Linux trailer, macOS/iOS bundles, IPA/APK packagers, `run` launchers |
+| `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Linux/Windows/Android targets |
+| `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot/x64 IR patch, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |
+| `src/axml.blood` | Binary Android XML manifest writer for APK packaging |
+| `src/zip.blood` | Stored ZIP writer used for IPA and APK bundles |
 | `src/trailer.blood` | Linux AppImage trailer writer |
 | `src/desktop.blood` | FreeDesktop entry generation |
 | `src/naming.blood` | Product, package, path, and artifact naming |
-| `src/main.blood` | CLI: `new`, `build`, `show`, `desktop`, `create`, `version`, `help` |
+| `src/main.blood` | CLI: `new`, `build`, `run`, `show`, `desktop`, `create`, `version`, `help` |
 | `src/*_tests.blood` | Unit tests for config, capabilities, scaffolding, packaging, templates, desktop, trailer |

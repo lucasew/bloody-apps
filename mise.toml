@@ -1,6 +1,7 @@
 [tools]
 "github:anomalyco/blood" = "0.0.19"
 "conda:clang" = "23.1.7"
+zig = "0.15.2"
 
 [tasks.check]
 description = "Typecheck and ownership-check the package"

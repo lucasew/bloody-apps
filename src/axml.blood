@@ -1,0 +1,543 @@
+namespace bloody_apps
+
+// Binary Android XML (AXML) writer for the APK manifest.
+// The layout matches lewkit's x/build/gen/apk/xmlbin.go: UTF-16 string pool,
+// android attribute names at the front so the resource map lines up, and
+// attributes sorted by framework resource id.
+pub const ANDROID_NS: str = "http://schemas.android.com/apk/res/android"
+
+const AXML_CHUNK_XML: u16 = 0x0003
+const AXML_CHUNK_STRING: u16 = 0x0001
+const AXML_CHUNK_RES_MAP: u16 = 0x0180
+const AXML_START_NAMESPACE: u16 = 0x0100
+const AXML_END_NAMESPACE: u16 = 0x0101
+const AXML_START_ELEMENT: u16 = 0x0102
+const AXML_END_ELEMENT: u16 = 0x0103
+const AXML_CDATA: u16 = 0x0104
+const AXML_NO_INDEX: u32 = 0xffffffff
+
+const AXML_TYPE_STRING: u8 = 0x03
+const AXML_TYPE_INT_DEC: u8 = 0x10
+const AXML_TYPE_INT_HEX: u8 = 0x11
+const AXML_TYPE_INT_BOOLEAN: u8 = 0x12
+
+const AXML_BOOL_TRUE: u32 = 0xffffffff
+const AXML_BOOL_FALSE: u32 = 0
+const AXML_CFG_CHANGES: u32 = 0x400006a0
+
+/// One typed XML attribute. Names in ANDROID_NS get a framework resource id.
+pub struct AXmlAttr {
+    pub ns: str
+    pub name: str
+    pub raw: str
+    pub kind: u8
+    pub data: u32
+}
+
+/// One XML element with attributes and children.
+pub struct AXmlNode {
+    pub name: str
+    pub text: str
+    pub attrs: Vec<AXmlAttr>
+    pub kids: Vec<AXmlNode>
+}
+
+pub fn a_str(name: str, raw: str) -> AXmlAttr {
+    AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_STRING, data: 0 }
+}
+
+pub fn a_int(name: str, raw: str, value: u32) -> AXmlAttr {
+    AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_INT_DEC, data: value }
+}
+
+pub fn a_hex(name: str, raw: str, value: u32) -> AXmlAttr {
+    AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_INT_HEX, data: value }
+}
+
+pub fn a_bool(name: str, on: bool) -> AXmlAttr {
+    if on {
+        AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: "true", kind: AXML_TYPE_INT_BOOLEAN, data: AXML_BOOL_TRUE }
+    } else {
+        AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: "false", kind: AXML_TYPE_INT_BOOLEAN, data: AXML_BOOL_FALSE }
+    }
+}
+
+pub fn a_plain_str(name: str, raw: str) -> AXmlAttr {
+    AXmlAttr { ns: "", name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_STRING, data: 0 }
+}
+
+fn android_attr_id(name: str) -> Option<u32> {
+    match name {
+        "label" => .Some(0x01010001),
+        "name" => .Some(0x01010003),
+        "hasCode" => .Some(0x0101000c),
+        "debuggable" => .Some(0x0101000f),
+        "exported" => .Some(0x01010010),
+        "configChanges" => .Some(0x0101001f),
+        "value" => .Some(0x01010024),
+        "mimeType" => .Some(0x01010026),
+        "scheme" => .Some(0x01010027),
+        "minSdkVersion" => .Some(0x0101020c),
+        "versionCode" => .Some(0x0101021b),
+        "versionName" => .Some(0x0101021c),
+        "targetSdkVersion" => .Some(0x01010270),
+        "extractNativeLibs" => .Some(0x010104ea),
+        _ => .None,
+    }
+}
+
+fn attr_res_id(a: AXmlAttr) -> u32 {
+    if a.ns == ANDROID_NS {
+        android_attr_id(a.name) ?? 0
+    } else {
+        0
+    }
+}
+
+fn add_unique_str(mut values: Vec<str>, value: str) {
+    for existing in values {
+        if existing == value {
+            return
+        }
+    }
+    values.push(value.clone())
+}
+
+fn pool_add(mut pool: Vec<str>, value: str) -> u32 {
+    let i = 0
+    while i < pool.len() {
+        if pool[i] == value {
+            return i.to_u32()
+        }
+        i += 1
+    }
+    let idx = pool.len().to_u32()
+    pool.push(value.clone())
+    idx
+}
+
+fn pool_idx(pool: Vec<str>, value: str) -> u32 fails { Error } {
+    let i = 0
+    while i < pool.len() {
+        if pool[i] == value {
+            return i.to_u32()
+        }
+        i += 1
+    }
+    fail .Invalid { message: "axml string missing: $value" }
+}
+
+fn collect_android_attrs(n: AXmlNode, mut names: Vec<str>) -> () fails { Error } {
+    for a in n.attrs {
+        if a.ns == ANDROID_NS {
+            if android_attr_id(a.name) is .None {
+                fail .Invalid { message: "axml unknown android attr: ${a.name}" }
+            }
+            add_unique_str(mut names, a.name)
+        }
+    }
+    for kid in n.kids {
+        collect_android_attrs(kid, mut names)?
+    }
+}
+
+fn collect_pool(n: AXmlNode, mut pool: Vec<str>) {
+    let _ = pool_add(mut pool, n.name)
+    if n.text.len() > 0 {
+        let _ = pool_add(mut pool, n.text)
+    }
+    for a in n.attrs {
+        if a.ns.len() > 0 && a.ns != ANDROID_NS {
+            let _ = pool_add(mut pool, a.ns)
+        }
+        let _ = pool_add(mut pool, a.name)
+        if a.raw.len() > 0 {
+            let _ = pool_add(mut pool, a.raw)
+        }
+    }
+    for kid in n.kids {
+        collect_pool(kid, mut pool)
+    }
+}
+
+fn utf16_len(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        if c >= 0x10000 {
+            n += 2
+        } else {
+            n += 1
+        }
+    }
+    n
+}
+
+fn append_utf16(mut data: std.bytes.Bytes, s: str) {
+    let n = utf16_len(s)
+    if n >= 0x8000 {
+        data.push_u16_le(((n >> 16) | 0x8000).to_u16())
+        data.push_u16_le(n.to_u16())
+    } else {
+        data.push_u16_le(n.to_u16())
+    }
+    for c in s.chars() {
+        if c >= 0x10000 {
+            let v = c - 0x10000
+            let hi = 0xD800 + (v >> 10)
+            let lo = 0xDC00 + (v & 0x3FF)
+            data.push_u16_le(hi.to_u16())
+            data.push_u16_le(lo.to_u16())
+        } else {
+            data.push_u16_le(c.to_u16())
+        }
+    }
+    data.push_u16_le(0)
+}
+
+fn encode_string_pool(pool: Vec<str>) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    let offsets: Vec<u32> = []
+    for s in pool {
+        offsets.push(data.len().to_u32())
+        append_utf16(mut data, s)
+    }
+    let header_size: u64 = 28
+    let strings_start = header_size + 4 * pool.len()
+    let size = strings_start + data.len()
+    let pad = (4 - (size % 4)) % 4
+    let p: u64 = 0
+    while p < pad {
+        data.push_byte(0)
+        p += 1
+    }
+    let total = strings_start + data.len()
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(AXML_CHUNK_STRING)
+    buf.push_u16_le(header_size.to_u16())
+    buf.push_u32_le(total.to_u32())
+    buf.push_u32_le(pool.len().to_u32())
+    buf.push_u32_le(0)
+    buf.push_u32_le(0)
+    buf.push_u32_le(strings_start.to_u32())
+    buf.push_u32_le(0)
+    for off in offsets {
+        buf.push_u32_le(off)
+    }
+    buf.push_bytes(data.view_of())
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn encode_res_map(pool: Vec<str>, attr_n: u64) -> Vec<u8> fails { Error } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(AXML_CHUNK_RES_MAP)
+    buf.push_u16_le(8)
+    buf.push_u32_le((8 + 4 * attr_n).to_u32())
+    let i: u64 = 0
+    while i < attr_n {
+        let id = android_attr_id(pool[i]) ?? fail .Invalid { message: "axml unknown android attr: ${pool[i]}" }
+        buf.push_u32_le(id)
+        i += 1
+    }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn encode_namespace(pool: Vec<str>, kind: u16) -> Vec<u8> fails { Error } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(kind)
+    buf.push_u16_le(16)
+    buf.push_u32_le(24)
+    buf.push_u32_le(1)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(pool_idx(pool, "android")?)
+    buf.push_u32_le(pool_idx(pool, ANDROID_NS)?)
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn sort_attrs(mut attrs: Vec<AXmlAttr>) {
+    let i = 1
+    while i < attrs.len() {
+        let current = attrs[i].clone()
+        let key = attr_res_id(current)
+        let j = i
+        while j > 0 {
+            if attr_res_id(attrs[j - 1]) > key {
+                attrs[j] = attrs[j - 1].clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        attrs[j] = current
+        i += 1
+    }
+}
+
+fn encode_start_element(n: AXmlNode, pool: Vec<str>) -> Vec<u8> fails { Error } {
+    let attrs = n.attrs.clone()
+    sort_attrs(mut attrs)
+    let count = attrs.len()
+    let total = 36 + 20 * count
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(AXML_START_ELEMENT)
+    buf.push_u16_le(16)
+    buf.push_u32_le(total.to_u32())
+    buf.push_u32_le(1)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(pool_idx(pool, n.name)?)
+    buf.push_u16_le(20)
+    buf.push_u16_le(20)
+    buf.push_u16_le(count.to_u16())
+    let id_index: u16 = 0
+    let style_index: u16 = 0
+    let i: u64 = 0
+    while i < count {
+        let a = attrs[i].clone()
+        if a.ns == ANDROID_NS && a.name == "id" {
+            id_index = (i + 1).to_u16()
+        }
+        if a.ns.len() == 0 && a.name == "style" {
+            style_index = (i + 1).to_u16()
+        }
+        i += 1
+    }
+    buf.push_u16_le(id_index)
+    buf.push_u16_le(0)
+    buf.push_u16_le(style_index)
+    for a in attrs {
+        let ns = if a.ns.len() > 0 { pool_idx(pool, a.ns)? } else { AXML_NO_INDEX }
+        let name_idx = pool_idx(pool, a.name)?
+        let raw_idx = if a.kind == AXML_TYPE_STRING { pool_idx(pool, a.raw)? } else { AXML_NO_INDEX }
+        let data = if a.kind == AXML_TYPE_STRING { raw_idx } else { a.data }
+        buf.push_u32_le(ns)
+        buf.push_u32_le(name_idx)
+        buf.push_u32_le(raw_idx)
+        buf.push_u16_le(8)
+        buf.push_byte(0)
+        buf.push_byte(a.kind)
+        buf.push_u32_le(data)
+    }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn encode_end_element(name: str, pool: Vec<str>) -> Vec<u8> fails { Error } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(AXML_END_ELEMENT)
+    buf.push_u16_le(16)
+    buf.push_u32_le(24)
+    buf.push_u32_le(1)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(pool_idx(pool, name)?)
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn encode_cdata(text: str, pool: Vec<str>) -> Vec<u8> fails { Error } {
+    let idx = pool_idx(pool, text)?
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(AXML_CDATA)
+    buf.push_u16_le(16)
+    buf.push_u32_le(28)
+    buf.push_u32_le(1)
+    buf.push_u32_le(AXML_NO_INDEX)
+    buf.push_u32_le(idx)
+    buf.push_u16_le(8)
+    buf.push_byte(0)
+    buf.push_byte(AXML_TYPE_STRING)
+    buf.push_u32_le(idx)
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn encode_element(n: AXmlNode, pool: Vec<str>) -> Vec<u8> fails { Error } {
+    let out = std.bytes.Bytes.new()
+    let start = encode_start_element(n, pool)?
+    out.push_bytes(start.view_of())
+    if n.text.len() > 0 {
+        let cdata = encode_cdata(n.text, pool)?
+        out.push_bytes(cdata.view_of())
+    }
+    for kid in n.kids {
+        let encoded = encode_element(kid, pool)?
+        out.push_bytes(encoded.view_of())
+    }
+    let end = encode_end_element(n.name, pool)?
+    out.push_bytes(end.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encode an XML node tree as a binary Android XML document.
+pub fn axml_encode(root: AXmlNode) -> Vec<u8> fails { Error } {
+    let names: Vec<str> = []
+    collect_android_attrs(root, mut names)?
+    names.sort()
+    let attr_n = names.len()
+    let pool: Vec<str> = []
+    for name in names {
+        let _ = pool_add(mut pool, name)
+    }
+    let _ = pool_add(mut pool, "android")
+    let _ = pool_add(mut pool, ANDROID_NS)
+    collect_pool(root, mut pool)
+    let body = std.bytes.Bytes.new()
+    let pool_chunk = encode_string_pool(pool)
+    body.push_bytes(pool_chunk.view_of())
+    if attr_n > 0 {
+        let res_map = encode_res_map(pool, attr_n)?
+        body.push_bytes(res_map.view_of())
+    }
+    let ns_start = encode_namespace(pool, AXML_START_NAMESPACE)?
+    body.push_bytes(ns_start.view_of())
+    let element = encode_element(root, pool)?
+    body.push_bytes(element.view_of())
+    let ns_end = encode_namespace(pool, AXML_END_NAMESPACE)?
+    body.push_bytes(ns_end.view_of())
+    let out = std.bytes.Bytes.new()
+    out.push_u16_le(AXML_CHUNK_XML)
+    out.push_u16_le(8)
+    out.push_u32_le((8 + body.len()).to_u32())
+    out.push_bytes(body.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn axml_action(name: str) -> AXmlNode {
+    AXmlNode { name: "action", text: "", attrs: [a_str("name", name)], kids: [] }
+}
+
+fn axml_category(name: str) -> AXmlNode {
+    AXmlNode { name: "category", text: "", attrs: [a_str("name", name)], kids: [] }
+}
+
+fn capability_filters(caps: Capabilities) -> Vec<AXmlNode> {
+    let filters: Vec<AXmlNode> = []
+    match caps.url {
+        .Some(u) => {
+            for scheme in u.schemes {
+                let filter = AXmlNode { name: "intent-filter", text: "", attrs: [], kids: [] }
+                filter.kids.push(axml_action("android.intent.action.VIEW"))
+                filter.kids.push(axml_category("android.intent.category.DEFAULT"))
+                filter.kids.push(axml_category("android.intent.category.BROWSABLE"))
+                filter.kids.push(AXmlNode { name: "data", text: "", attrs: [a_str("scheme", scheme)], kids: [] })
+                filters.push(filter)
+            }
+        },
+        .None => {},
+    }
+    match caps.files {
+        .Some(f) => {
+            let mimes: Vec<str> = []
+            for ft in f.types {
+                add_unique_str(mut mimes, ft.mime)
+                let parts = ft.mime.split("/")
+                if parts.len() > 0 {
+                    let kind = parts[0]
+                    if kind.len() > 0 && kind != "*" {
+                        add_unique_str(mut mimes, "${kind}/*")
+                    }
+                }
+            }
+            for mime in mimes {
+                let filter = AXmlNode { name: "intent-filter", text: "", attrs: [], kids: [] }
+                filter.kids.push(axml_action("android.intent.action.VIEW"))
+                filter.kids.push(axml_action("android.intent.action.SEND"))
+                filter.kids.push(axml_action("android.intent.action.SEND_MULTIPLE"))
+                filter.kids.push(axml_category("android.intent.category.DEFAULT"))
+                filter.kids.push(AXmlNode { name: "data", text: "", attrs: [a_str("mimeType", mime)], kids: [] })
+                filters.push(filter)
+            }
+        },
+        .None => {},
+    }
+    filters
+}
+
+/// Build the Android manifest node tree for a NativeActivity app.
+pub fn android_manifest_node(cfg: Config) -> AXmlNode {
+    let stem = package_name(cfg.package_id, cfg.app_name)
+    let manifest_attrs: Vec<AXmlAttr> = []
+    manifest_attrs.push(a_plain_str("package", cfg.package_id))
+    manifest_attrs.push(a_int("versionCode", "", cfg.version_code.to_u32()))
+    manifest_attrs.push(a_str("versionName", cfg.version_name))
+
+    let uses_sdk = AXmlNode {
+        name: "uses-sdk",
+        text: "",
+        attrs: [
+            a_int("minSdkVersion", "28", 28),
+            a_int("targetSdkVersion", "35", 35),
+        ],
+        kids: [],
+    }
+    let permission = AXmlNode {
+        name: "uses-permission",
+        text: "",
+        attrs: [a_str("name", "android.permission.INTERNET")],
+        kids: [],
+    }
+
+    let metadata = AXmlNode {
+        name: "meta-data",
+        text: "",
+        attrs: [
+            a_str("name", "android.app.lib_name"),
+            a_str("value", stem),
+        ],
+        kids: [],
+    }
+
+    let launcher = AXmlNode {
+        name: "intent-filter",
+        text: "",
+        attrs: [],
+        kids: [],
+    }
+    launcher.kids.push(axml_action("android.intent.action.MAIN"))
+    launcher.kids.push(axml_category("android.intent.category.LAUNCHER"))
+
+    let activity_kids: Vec<AXmlNode> = []
+    activity_kids.push(metadata)
+    activity_kids.push(launcher)
+    let caps = cfg.capabilities.clone()
+    for filter in capability_filters(caps) {
+        activity_kids.push(filter.clone())
+    }
+
+    let activity = AXmlNode {
+        name: "activity",
+        text: "",
+        attrs: [
+            a_str("name", "android.app.NativeActivity"),
+            a_bool("exported", true),
+            a_hex("configChanges", "orientation|screenSize|keyboardHidden|uiMode|fontScale", AXML_CFG_CHANGES),
+        ],
+        kids: activity_kids,
+    }
+
+    let application = AXmlNode {
+        name: "application",
+        text: "",
+        attrs: [
+            a_str("label", cfg.app_name),
+            a_bool("hasCode", false),
+            a_bool("debuggable", true),
+            a_bool("extractNativeLibs", true),
+        ],
+        kids: [activity],
+    }
+
+    let root_kids: Vec<AXmlNode> = []
+    root_kids.push(uses_sdk)
+    root_kids.push(permission)
+    root_kids.push(application)
+
+    AXmlNode {
+        name: "manifest",
+        text: "",
+        attrs: manifest_attrs,
+        kids: root_kids,
+    }
+}
+
+/// Encode the app's AndroidManifest.xml in binary Android XML format.
+pub fn android_manifest_axml(cfg: Config) -> Vec<u8> fails { Error } {
+    axml_encode(android_manifest_node(cfg))?
+}

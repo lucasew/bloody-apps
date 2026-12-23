@@ -194,37 +194,75 @@ test "package ios packs an app bundle into ipa" {
 
 test "package android assembles native activity apk" {
     provide { std.sys.Host } {
-        if find_android_aapt2() is .None || find_android_jar() is .None {
-            return
-        }
         let t = std.test.TempDir.with_prefix("ba-apk")?
         defer std.test.TempDir.close_quiet(move t)
         let base = std.test.TempDir.path(t)
         let lib = std.path.join(base, "libmybloodapp.so")
         write_bytes(lib, std.bytes.of_str("ELF-ANDROID-DUMMY"))?
         let out = std.path.join(base, "MyBlood.apk")
-        let built = package_android(build_test_cfg(), base, lib, out)?
+        let built = package_android(build_test_cfg(), base, lib, out, "arm64")?
         assert built == out
         let raw = read_bytes(built)?
         assert raw.len() > 4 && raw[0] == 'P' && raw[1] == 'K'
         assert bytes_have(raw, "AndroidManifest.xml")
         assert bytes_have(raw, "lib/arm64-v8a/libmybloodapp.so")
-        let opts = BuildOptions { release: true, binary: "", app: "", lib: lib, out: out.clone() }
-        assert build_android(build_test_cfg(), base, opts)? == out
+        assert bytes_have(raw, "libmybloodapp.so")
+        let options = BuildOptions.default()
+        options.lib = lib
+        options.out = out.clone()
+        options.goarch = "arm64"
+        assert build_android(build_test_cfg(), base, options)? == out
+    }
+}
+
+test "android manifest axml encodes UTF-16 string pool and header" {
+    provide { std.sys.Host } {
+        let axml = android_manifest_axml(build_test_cfg())?
+        assert axml.len() > 64
+        assert axml[0] == 0x03 && axml[1] == 0x00
+        assert axml[2] == 8 && axml[3] == 0
+        assert axml[8] == 0x01 && axml[9] == 0x00
+        // "manifest" encoded as UTF-16LE includes 'm', 0, 'a', 0.
+        let found = false
+        let i: u64 = 0
+        while i + 4 <= axml.len() {
+            if axml[i] == 0x6d && axml[i + 1] == 0 && axml[i + 2] == 0x61 && axml[i + 3] == 0 {
+                found = true
+                break
+            }
+            i += 1
+        }
+        assert found
     }
 }
 
 test "build target dispatch and artifact naming" {
     provide { std.sys.Host } {
         let cfg = build_test_cfg()
-        assert default_artifact_path("/w", cfg, "linux", "amd64") == "/w/dist/My-Blood-App_linux_amd64.AppImage"
-        assert default_artifact_path("/w", cfg, "macos", "arm64") == "/w/dist/My-Blood-App.app"
-        assert default_artifact_path("/w", cfg, "ios", "arm64") == "/w/dist/My-Blood-App_ios_arm64.ipa"
-        assert default_artifact_path("/w", cfg, "android", "arm64") == "/w/dist/My-Blood-App_android_arm64.apk"
-        assert default_artifact_path("/w", cfg, "windows", "amd64") == "/w/dist/My-Blood-App_windows_amd64.exe"
+        assert default_artifact_path("/w", cfg, "linux", "amd64", "appimage") == "/w/dist/My-Blood-App_linux_amd64.AppImage"
+        assert default_artifact_path("/w", cfg, "darwin", "arm64", "app") == "/w/dist/My-Blood-App_darwin_arm64.app"
+        assert default_artifact_path("/w", cfg, "ios", "arm64", "ipa") == "/w/dist/My-Blood-App_ios_arm64.ipa"
+        assert default_artifact_path("/w", cfg, "ios", "arm64", "app") == "/w/dist/My-Blood-App_ios_arm64.app"
+        assert default_artifact_path("/w", cfg, "android", "arm64", "apk") == "/w/dist/mybloodapp_android_arm64.apk"
+        assert default_artifact_path("/w", cfg, "windows", "amd64", "exe") == "/w/dist/My-Blood-App_windows_amd64.exe"
         let opts = BuildOptions.default()
         let bad = try { let _ = build_target("plan9", cfg, "/tmp", opts)?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
         assert bad
+    }
+}
+
+test "target parser uses os arch medium notation and host default" {
+    provide { std.sys.Host } {
+        assert parse_target("ios-arm64-ipa")?.display() == "ios-arm64-ipa"
+        assert parse_target("android")?.display() == "android-arm64-apk"
+        assert parse_target("linux-arm64-appimage")?.display() == "linux-arm64-appimage"
+        let macos_arch = if host_goos() == "darwin" { host_arch() } else { "arm64" }
+        assert parse_target("macos")?.display() == "darwin-${macos_arch}-app"
+        assert parse_target("ios-arm64-app")?.display() == "ios-arm64-app"
+        let current = parse_target("")?
+        assert current.display() == "${host_goos()}-${host_arch()}-${default_medium(host_goos())}"
+        let failed = try { let _ = parse_target("ios-arm64-bogus")?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
+        assert failed
     }
 }
 

@@ -1,0 +1,310 @@
+namespace bloody_apps
+
+/// Minimal pure-Blood WindowHost backend for non-Apple targets. The injected source
+/// has its namespace stripped so it shares the app root namespace.
+pub fn stub_ffi_host_source(platform: str) -> str {
+    let src = r##"
+namespace bloody_ffi_host
+
+// Minimal pure-Blood WindowHost backend for non-Apple targets. It keeps the same
+// @c_fn ABI as the macOS AppKit host so pkg/ui links without platform C sources.
+
+@derive(Copy)
+@repr(transparent)
+pub struct ObjcId { priv raw: u64 }
+
+@repr(C) @derive(Copy)
+pub struct HostEvent {
+    pub kind: u32,
+    pub mods: u32,
+    pub a: i32,
+    pub b: i32,
+    pub t_ns: u64,
+}
+
+@repr(C) @derive(Copy)
+pub struct ClipRect { pub b: [u8; 32] }
+@repr(C) @derive(Copy)
+pub struct QuadInst { pub b: [u8; 80] }
+@repr(C) @derive(Copy)
+pub struct TextRun { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
+pub struct DisplayMetrics { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
+pub struct A11yNode { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
+pub struct ImeCursor { pub b: [u8; 32] }
+@repr(C) @derive(Copy)
+pub struct GlassKnobs { pub b: [u8; 28] }
+
+@repr(C) @derive(Copy)
+pub struct HostState {
+    pub width: f64,
+    pub height: f64,
+    pub scale: f32,
+    pub visible: u32,
+    pub closed: u32,
+    pub events_len: u32,
+    pub events: [HostEvent; 8],
+}
+
+pub extern service Sys {
+    fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
+    fn free(p: std.ffi.MutPtr<u8>) = "free";
+    @PLATFORM_DECLS@
+}
+
+fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { Sys, std.Unsafe } {
+    let p = Sys.malloc(256u64)
+    let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
+    let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let init = HostState {
+        width: 0.0
+        height: 0.0
+        scale: 1.0
+        visible: 1u32
+        closed: 0u32
+        events_len: 0u32
+        events: [zero, zero, zero, zero, zero, zero, zero, zero]
+    }
+    sp.write(init)
+    sp
+}
+
+@c_fn("blood_ui_capabilities")
+pub fn capabilities() -> u64 { 0u64 }
+
+@c_fn("blood_ui_now_ns")
+pub fn now_ns() -> u64 { @NOW_EXPR@ }
+
+@c_fn("blood_ui_open")
+pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
+    provide { std.Unsafe, Sys } {
+        let _ = (title, kind)
+        let sp = make_state_ptr()
+        let st = sp.read()
+        st.width = w.to_f64()
+        st.height = h.to_f64()
+        sp.write(st)
+        sp.raw()
+    }
+}
+
+@c_fn("blood_ui_close")
+pub fn close_win(host: u64) -> u64 {
+    provide { std.Unsafe } {
+        if host == 0u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        st.closed = 1u32
+        sp.write(st)
+    }
+    0u64
+}
+
+@c_fn("blood_ui_adopt")
+pub fn adopt(host: u64) -> u64 { host }
+
+@c_fn("blood_ui_set_visible")
+pub fn set_visible(host: u64, visible: u64) -> u64 {
+    provide { std.Unsafe } {
+        if host == 0u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        st.visible = visible.to_u32()
+        sp.write(st)
+        1u64
+    }
+}
+
+@c_fn("blood_ui_set_title")
+pub fn set_title_win(host: u64, title: [u8]) -> u64 { let _ = (host, title); 1u64 }
+@c_fn("blood_ui_set_theme")
+pub fn set_theme(host: u64, light: u64) -> u64 { let _ = (host, light); 1u64 }
+@c_fn("blood_ui_set_window_level")
+pub fn set_window_level(host: u64, level: u64) -> u64 { let _ = (host, level); 0u64 }
+@c_fn("blood_ui_set_logical_size")
+pub fn set_logical_size(host: u64, w_pt: u32, h_pt: u32) {
+    provide { std.Unsafe } {
+        if host == 0u64 { return }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        st.width = w_pt.to_f64()
+        st.height = h_pt.to_f64()
+        sp.write(st)
+    }
+}
+@c_fn("blood_ui_set_min_size")
+pub fn set_min_size(host: u64, w: f32, h: f32) -> u64 { let _ = (host, w, h); 0u64 }
+@c_fn("blood_ui_set_cursor")
+pub fn set_cursor(host: u64, kind: u32) -> u64 { let _ = (host, kind); 0u64 }
+@c_fn("blood_ui_set_overlay_hits")
+pub fn set_overlay_hits(host: u64, rects: [ClipRect], blocking: u64) -> u64 { let _ = (host, rects, blocking); 0u64 }
+@c_fn("blood_ui_toggle_fullscreen")
+pub fn toggle_fullscreen(host: u64) -> u64 { let _ = host; 0u64 }
+@c_fn("blood_ui_post_event")
+pub fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 {
+    provide { std.Unsafe } {
+        if host == 0u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        if st.events_len < 8u32 {
+            let i = st.events_len.to_u64()
+            st.events[i] = HostEvent { kind: kind.to_u32(), mods: mods.to_u32(), a: a.to_i32(), b: b.to_i32(), t_ns: now_ns() }
+            st.events_len += 1u32
+            sp.write(st)
+            return 1u64
+        }
+        0u64
+    }
+}
+
+@c_fn("blood_ui_poll")
+pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
+    provide { std.Unsafe, Sys } {
+        if host == 0u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        let n: u64 = 0
+        while n < st.events_len.to_u64() && n < ev.len {
+            ev[n] = st.events[n]
+            n += 1u64
+        }
+        if n == 0u64 && wait_ms > 0u64 { sleep_ms(wait_ms) }
+        st.events_len = 0u32
+        sp.write(st)
+        n
+    }
+}
+
+@c_fn("blood_ui_poll_live")
+pub fn poll_live(host: u64, wait_ms: u64, mut ev: [HostEvent], on_live: Option<std.ffi.Ptr<u8>>, ctx: u64) -> u64 {
+    let _ = (on_live, ctx)
+    poll(host, wait_ms, mut ev)
+}
+
+@c_fn("blood_ui_wait")
+pub fn wait_ms(wait_ms: u64) { provide { Sys } { sleep_ms(wait_ms) } }
+
+fn sleep_ms(wait_ms: u64) needs { Sys } { @SLEEP_BODY@ }
+
+@c_fn("blood_ui_present_frame")
+pub fn present_frame(host: u64, quads: [QuadInst], tris: [u8], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [u8], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
+    let _ = (host, quads, tris, icons, runs, text_bytes, strokes, images, clips, flags, sidebar_w_milli)
+    1u64
+}
+
+@c_fn("blood_ui_gpu_fence")
+pub fn gpu_fence(host: u64, token: u64) -> u64 { let _ = (host, token); 0u64 }
+
+@c_fn("blood_ui_font")
+pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 { let _ = (host, face, spec, weight); 1u64 }
+@c_fn("blood_ui_field_offsets")
+pub fn field_offsets(host: u64, text: [u8], size_pt: f32, face: u64, bytes: [u64], mut out: [f32]) -> u64 { let _ = (host, text, size_pt, face, bytes, out); 0u64 }
+@c_fn("blood_ui_clipboard_read")
+pub fn clipboard_read(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u64 }
+@c_fn("blood_ui_clipboard_write")
+pub fn clipboard_write(host: u64, text: [u8]) -> u64 { let _ = (host, text); 0u64 }
+@c_fn("blood_ui_measure_text")
+pub fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 {
+    let _ = (host, weight, family)
+    text.len.to_f32() * size_pt * 0.58
+}
+@c_fn("blood_ui_font_metrics")
+pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
+    let _ = (host, face)
+    if out.len < 4u64 { return 0u64 }
+    out[0u64] = size_pt * 0.8
+    out[1u64] = size_pt * 0.25
+    out[2u64] = 0.0
+    out[3u64] = size_pt * 0.7
+    4u64
+}
+@c_fn("blood_ui_image")
+pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 { let _ = (host, rgba, w, h); id }
+@c_fn("blood_ui_image_release")
+pub fn release_image(host: u64, id: u64) -> u64 { let _ = (host, id); 0u64 }
+@c_fn("blood_ui_screenshot")
+pub fn screenshot(host: u64, path: [u8]) -> u64 { let _ = (host, path); 0u64 }
+@c_fn("blood_ui_read_pixels")
+pub fn read_pixels(host: u64, mut dst: [u8]) -> u64 { let _ = (host, dst); 0u64 }
+@c_fn("blood_ui_display_at_pointer")
+pub fn display_at_pointer(host: u64, mut out: [DisplayMetrics]) -> u64 { let _ = (host, out); 0u64 }
+@c_fn("blood_ui_window_display")
+pub fn window_display(host: u64, mut out: [DisplayMetrics]) -> u64 { let _ = (host, out); 0u64 }
+@c_fn("blood_ui_set_ui_scale")
+pub fn set_ui_scale(host: u64, scale_milli: u64) -> u64 { let _ = (host, scale_milli); 0u64 }
+@c_fn("blood_ui_ui_scale")
+pub fn ui_scale(host: u64) -> f32 { let _ = host; 1.0 }
+@c_fn("blood_ui_register_hotkey")
+pub fn register_hotkey(host: u64, id: u64, key_code: u64, mods: u64) -> u64 { let _ = (host, id, key_code, mods); 0u64 }
+@c_fn("blood_ui_unregister_hotkey")
+pub fn unregister_hotkey(host: u64, id: u64) -> u64 { let _ = (host, id); 0u64 }
+@c_fn("blood_ui_set_glass")
+pub fn set_glass(host: u64, knobs: [GlassKnobs]) -> u64 { let _ = (host, knobs); 0u64 }
+@c_fn("blood_ui_upload_external_pixels")
+pub fn upload_external(host: u64, slot: u64, pixels: [u8], w: u64, h: u64, row_bytes: u64, order: u64) -> u64 { let _ = (host, slot, pixels, w, h, row_bytes, order); 0u64 }
+@c_fn("blood_ui_clear_external_texture")
+pub fn clear_external(host: u64, slot: u64) -> u64 { let _ = (host, slot); 0u64 }
+@c_fn("blood_ui_evict_icon")
+pub fn evict_icon(host: u64, key: [u8]) -> u64 { let _ = (host, key); 0u64 }
+@c_fn("blood_ui_haptic")
+pub fn haptic(host: u64, kind: u64) -> u64 { let _ = (host, kind); 0u64 }
+@c_fn("blood_ui_set_screen_share_private")
+pub fn set_screen_share_private(host: u64, hidden: u64) -> u64 { let _ = (host, hidden); 0u64 }
+@c_fn("blood_ui_set_dock_icon_visible")
+pub fn set_dock_icon_visible(host: u64, visible: u64) -> u64 { let _ = (host, visible); 0u64 }
+@c_fn("blood_ui_panel_has_key_focus")
+pub fn panel_has_key_focus(host: u64) -> u64 { let _ = host; 0u64 }
+@c_fn("blood_ui_panel_origin")
+pub fn panel_origin(host: u64, mut xy_out: [f32]) -> u64 { let _ = (host, xy_out); 0u64 }
+@c_fn("blood_ui_set_panel_origin")
+pub fn set_panel_origin(host: u64, x: f32, y: f32) -> u64 { let _ = (host, x, y); 0u64 }
+@c_fn("blood_ui_hide_to_app")
+pub fn hide_to_app(host: u64, target_pid: i32) -> u64 { let _ = (host, target_pid); 0u64 }
+@c_fn("blood_ui_launch_prev_pid")
+pub fn launch_prev_pid(host: u64) -> i32 { let _ = host; 0i32 }
+@c_fn("blood_ui_reload_shaders")
+pub fn reload_shaders(host: u64, msl: [u8]) -> u64 { let _ = (host, msl); 0u64 }
+@c_fn("blood_ui_shader_reload_status")
+pub fn shader_reload_status(host: u64, mut msg_out: [u8]) -> u64 { let _ = (host, msg_out); 0u64 }
+@c_fn("blood_ui_a11y_update")
+pub fn a11y_update(host: u64, nodes: [A11yNode], removed: [u64], text_bytes: [u8], focus_id: u64, focus_changed: u64) -> u64 { let _ = (host, nodes, removed, text_bytes, focus_id, focus_changed); 0u64 }
+@c_fn("blood_ui_a11y_announce")
+pub fn a11y_announce(host: u64, text: [u8], polite: u64) -> u64 { let _ = (host, text, polite); 0u64 }
+@c_fn("blood_ui_set_ime_cursor")
+pub fn set_ime_cursor(host: u64, cursor: [ImeCursor]) -> u64 { let _ = (host, cursor); 0u64 }
+@c_fn("blood_ui_ime_preedit")
+pub fn ime_preedit(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u64 }
+@c_fn("blood_ui_ime_commit")
+pub fn ime_commit(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u64 }
+@c_fn("blood_ui_watch_fd")
+pub fn watch_fd(host: u64, fd: i32, event_kind: u32) -> u64 { let _ = (host, fd, event_kind); 0u64 }
+@c_fn("blood_ui_rearm_fd")
+pub fn rearm_fd(watch: u64) -> u64 { let _ = watch; 0u64 }
+@c_fn("blood_ui_unwatch_fd")
+pub fn unwatch_fd(watch: u64) -> u64 { let _ = watch; 0u64 }
+@c_fn("blood_ui_font_features")
+pub fn font_features(host: u64, face: u64, features: [u8]) -> u64 { let _ = (host, face, features); 0u64 }
+
+"##
+    let decls = if platform == "windows" {
+        "fn Sleep(ms: u32) = \"Sleep\";\n    fn GetTickCount64() -> u64 = \"GetTickCount64\";"
+    } else {
+        "fn usleep(us: u32) -> i32 = \"usleep\";\n    fn time(out: u64) -> i64 = \"time\";"
+    }
+    let now_expr = if platform == "windows" {
+        "provide { Sys } { Sys.GetTickCount64() * 1000000u64 }"
+    } else {
+        "provide { Sys } { (Sys.time(0u64) * 1000000000i64).to_u64() }"
+    }
+    let sleep_body = if platform == "windows" {
+        "if wait_ms > 0u64 { let ms = if wait_ms > 10u64 { 10u32 } else { wait_ms.to_u32() }; provide { Sys } { Sys.Sleep(ms) } }"
+    } else {
+        "if wait_ms > 0u64 { let us = if wait_ms > 10u64 { 10000u32 } else { (wait_ms * 1000u64).to_u32() }; let _ = provide { Sys } { Sys.usleep(us) } }"
+    }
+    let out = std.text.replace(src, "@PLATFORM_DECLS@", decls)
+    let out = std.text.replace(out, "@NOW_EXPR@", now_expr)
+    let out = std.text.replace(out, "@SLEEP_BODY@", sleep_body)
+    out
+}

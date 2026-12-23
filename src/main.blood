@@ -3,7 +3,7 @@ namespace bloody_apps
 const VERSION: str = "0.1.0"
 
 pub fn usage_text() -> str {
-    "bloody-apps - build native Blood apps and package them for every desktop/mobile host\n\nusage: bloody-apps <command> [options]\n\ncommands:\n  new PATH             create a native Blood UI app project (pkg/ui)\n  build TARGET         build and package a Blood app: linux, macos, ios, android, windows\n  show                 print the resolved application config as JSON\n  desktop              print the FreeDesktop entry for a Linux build\n  create HOST          scaffold a host directory: mac, ios, android\n  version              print the version\n  help                 print this help\n\nshared options:\n  --dir DIR            app directory (default: .)\n  --config PATH        eletrocromo.json or a directory containing it\n  --id APP_ID          reverse-domain package id (default: br.tec.lew.<dir>)\n  --name APP_NAME      display name\n  --version VERSION    version name\n  --entry ENTRY        provider:ref entry (go:, static:, astro:)\n  --main DIR           project directory override\n  --icon PATH          app icon (PNG or ICNS)\n\nbuild options:\n  --out PATH           output artifact path (default: dist/<artifact>)\n  --binary PATH        use an existing executable / library instead of building with Blood\n  --app PATH           package an existing macOS/iOS .app into .ipa\n  --lib PATH           package an existing Android .so into .apk\n  --dev                build Blood in dev mode (default: --release)\n\ncreate options:\n  --out DIR            destination host directory (default: dist/<name>)\n  --force              replace an existing non-empty directory\n"
+    "bloody-apps - build native Blood apps and package them for every desktop/mobile host\n\nusage: bloody-apps <command> [options]\n\ncommands:\n  new PATH             create a native Blood UI app project (pkg/ui)\n  build [TARGET]       build and package a Blood app (default: current host target)\n  run [TARGET] [-- ARGS...]\n                       build and run an app (adb for Android, open for macOS,\n                       simctl for iOS simulator, foreground for Linux/Windows)\n  show                 print the resolved application config as JSON\n  desktop              print the FreeDesktop entry for a Linux build\n  create HOST          scaffold a host directory: mac, ios, android\n  version              print the version\n  help                 print this help\n\ntargets:\n  TARGET is <os>-<arch>-<medium>, for example ios-arm64-ipa.\n  os: linux, darwin, windows, android, ios\n  arch: amd64 or arm64\n  medium: linux=appimage, darwin=app, windows=exe, android=apk,\n          ios=ipa (device) or app (simulator)\n  Partial forms are accepted: android, linux-arm64, linux-arm64-appimage.\n  Mobile OS without an arch defaults to arm64.\n\nshared options:\n  --dir DIR            app directory (default: .)\n  --config PATH        eletrocromo.json or a directory containing it\n  --id APP_ID          reverse-domain package id (default: br.tec.lew.<dir>)\n  --name APP_NAME      display name\n  --version VERSION    version name\n  --entry ENTRY        provider:ref entry (go:, static:, astro:)\n  --main DIR           project directory override\n  --icon PATH          app icon (PNG or ICNS)\n\nbuild options:\n  --out PATH           output artifact path (default: dist/<artifact>)\n  --binary PATH        use an existing executable / library instead of building with Blood\n  --app PATH           package an existing iOS .app into .ipa or copy an iOS .app\n  --lib PATH           package an existing Android .so into .apk\n  --dev                build Blood in dev mode (default: --release)\n\ncreate options:\n  --out DIR            destination host directory (default: dist/<name>)\n  --force              replace an existing non-empty directory\n"
 }
 
 fn print_text(text: str) -> () needs { std.sys.Stdio } fails { Error } {
@@ -101,6 +101,25 @@ priv fn parse_flags(args: Vec<str>, start: u64, allow_positional: bool) -> Parse
         i += 1
     }
     parsed
+}
+
+priv fn split_program_args(args: Vec<str>) -> (Vec<str>, Vec<str>) {
+    let head: Vec<str> = []
+    let tail: Vec<str> = []
+    let after = false
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if !after && i > 0 && arg == "--" {
+            after = true
+        } else if after {
+            tail.push(arg)
+        } else {
+            head.push(arg)
+        }
+        i += 1
+    }
+    (head, tail)
 }
 
 priv fn load_from_parsed(parsed: Parsed) -> (Config, str) needs { std.sys.Host } fails { Error } {
@@ -235,9 +254,15 @@ priv fn run_create(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } 
     let out = if parsed.out.trim().len() > 0 {
         parsed.out.clone()
     } else {
-        let target = if parsed.host.trim() == "mac" || parsed.host.trim() == "macos" { "macos" } else if parsed.host.trim() == "ios" { "ios" } else { "android" }
-        let arch = host_arch()
-        absolute(default_artifact_path(absolute(base)?, cfg, target, arch))?
+        let host_text = parsed.host.trim()
+        let artifact = if host_text == "mac" || host_text == "macos" {
+            default_artifact_path(absolute(base)?, cfg, "darwin", host_arch(), "app")
+        } else if host_text == "ios" {
+            default_artifact_path(absolute(base)?, cfg, "ios", "arm64", "app")
+        } else {
+            default_artifact_path(absolute(base)?, cfg, "android", "arm64", "apk")
+        }
+        absolute(artifact)?
     }
     let created = scaffold(parsed.host, cfg, out, parsed.force)?
     print_text("$created\n")?
@@ -256,27 +281,45 @@ priv fn run_desktop(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error }
     0
 }
 
+priv fn build_options_from(parsed: Parsed) -> BuildOptions {
+    let opts = BuildOptions.default()
+    opts.release = parsed.release
+    opts.binary = parsed.binary.clone()
+    opts.app = parsed.app.clone()
+    opts.lib = parsed.lib.clone()
+    opts.out = parsed.out.clone()
+    opts
+}
+
 priv fn run_build(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
     let parsed = parse_flags(args, 1, true)?
     if parsed.help {
         print_text(usage_text())?
         return 0
     }
-    let target = if parsed.host.len() == 0 && args[0] == "package-linux" { "linux" } else { parsed.host.clone() }
-    if target.len() == 0 {
-        fail .Usage { message: "build requires a target: linux, macos, ios, android, windows" }
-    }
+    let target_text = if parsed.host.len() == 0 && args[0] == "package-linux" { "linux" } else { parsed.host.clone() }
+    let target = parse_target(target_text)?
     let loaded = load_from_parsed(parsed)?
     let base = absolute(loaded.1)?
     let cfg = fill_identity(loaded.0, base)
-    let opts = BuildOptions.default()
-    opts.release = parsed.release
-    opts.binary = parsed.binary
-    opts.app = parsed.app
-    opts.lib = parsed.lib
-    opts.out = parsed.out
-    let built = build_target(target, cfg, base, opts)?
+    let opts = build_options_from(parsed)
+    let built = build_for_target(target, cfg, base, opts)?
     print_text("$built\n")?
+    0
+}
+
+priv fn run_run(args: Vec<str>, program_args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
+    let parsed = parse_flags(args, 1, true)?
+    if parsed.help {
+        print_text(usage_text())?
+        return 0
+    }
+    let target = parse_target(parsed.host)?
+    let loaded = load_from_parsed(parsed)?
+    let base = absolute(loaded.1)?
+    let cfg = fill_identity(loaded.0, base)
+    let opts = build_options_from(parsed)
+    run_target(target, cfg, base, opts, program_args)?
     0
 }
 
@@ -285,7 +328,10 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
         print_text(usage_text())?
         return 2
     }
-    let command = args[0]
+    let split = split_program_args(args)
+    let head = split.0
+    let program_args = split.1
+    let command = head[0]
     if command == "help" || command == "--help" || command == "-h" {
         print_text(usage_text())?
         return 0
@@ -294,19 +340,40 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Host } fails { Error } {
         print_text("bloody-apps $VERSION\n")?
         return 0
     }
+    if program_args.len() > 0 && command != "run" {
+        fail .Usage { message: "program arguments after -- are only valid with run" }
+    }
     match command {
-        "new" | "init" => run_new(args)?,
-        "build" | "package" => run_build(args)?,
-        "show" => run_show(args)?,
-        "create" | "scaffold" => run_create(args)?,
-        "desktop" => run_desktop(args)?,
-        "package-linux" => run_build(args)?,
+        "new" | "init" => run_new(head)?,
+        "build" | "package" => run_build(head)?,
+        "run" => run_run(head, program_args)?,
+        "show" => run_show(head)?,
+        "create" | "scaffold" => run_create(head)?,
+        "desktop" => run_desktop(head)?,
+        "package-linux" => run_build(head)?,
         _ => fail .Usage { message: "unknown command: $command" },
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
+    if args.len() == 1u64 && (args[0] == "--version" || args[0] == "-V") {
+        let _ = try {
+            std.sys.Stdio.write_out("bloody-apps $VERSION\n")?
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloody-apps: failed to write version"),
+        }
+        if args[0] == "--version" && std.sys.Env.var("BLOODY_APPS_ZIGCC") is .Some(_) {
+            return zigcc_driver()
+        }
+        return 0
+    }
+    if args.len() > 0u64 && std.sys.Env.var("BLOODY_APPS_ZIGCC") is .Some(_) {
+        let a = args[0]
+        if std.text.starts_with(a, "-") || std.text.starts_with(a, "@") {
+            return zigcc_driver()
+        }
+    }
     try {
         dispatch(args)?
     } catch {
