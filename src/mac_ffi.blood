@@ -154,7 +154,7 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         let view_raw = RawObjc.rect_u64(msg_send, view_obj.raw, CLib.sel_registerName(std.ffi.cstr_static("initWithFrame:")), 0.0, 0.0, wf, hf)
         let view = ObjcId { raw: view_raw }
         AppKit.set_content_view(win, view)
-        AppKit.order_front(win, objc_zero())
+        AppKit.order_front(win, win)
         let sp = make_state_ptr()
         let st = sp.read()
         st.window = win
@@ -191,7 +191,7 @@ pub fn set_visible(host: u64, visible: u64) -> u64 {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
-        if visible != 0u64 { AppKit.order_front(st.window, objc_zero()) } else { AppKit.order_out(st.window, objc_zero()) }
+        if visible != 0u64 { AppKit.order_front(st.window, st.window) } else { AppKit.order_out(st.window, st.window) }
         st.visible = visible.to_u32()
         sp.write(st)
         1u64
