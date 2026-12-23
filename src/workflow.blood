@@ -20,6 +20,25 @@ pub struct TaskOutcome {
     pub detail: str
 }
 
+@derive(Copy, Eq, Show)
+pub enum TaskState {
+    Pending
+    Running
+    Done
+    Failed
+}
+
+/// One row of the live progress tree. `parent` is 0 for a root task, matching the
+/// lewkit taskgroup model: the view receives the tree and walks it to draw `├ └ │`.
+@derive(Eq, Show)
+pub struct TaskNode {
+    pub id: u64
+    pub parent: u64
+    pub name: str
+    pub state: TaskState
+    pub message: str
+}
+
 pub struct WorkflowReport {
     pub outcomes: Vec<TaskOutcome>
     pub ok: bool
@@ -38,27 +57,120 @@ pub shareable service TaskExecutor {
     fn execute(task: WorkflowTask) -> TaskOutcome;
 }
 
-/// Progress observer injected independently from execution. A terminal UI (pkg/tui) or native view (pkg/ui)
-/// can implement this service without changing the scheduler.
+/// Progress observer injected independently from execution. Like lewkit's taskgroup
+/// progress view, it receives the task tree and walks it; pkg/tui or pkg/ui can replace
+/// ConsoleReporter without changing the scheduler.
 pub shareable service WorkflowReporter {
-    fn started(task: WorkflowTask);
-    fn finished(outcome: TaskOutcome);
+    fn render(nodes: Vec<TaskNode>);
 }
 
 pub layer QuietReporter: WorkflowReporter {
-    fn started(task: WorkflowTask) { let _ = task }
-    fn finished(outcome: TaskOutcome) { let _ = outcome }
+    fn render(nodes: Vec<TaskNode>) { let _ = nodes }
+}
+
+fn state_glyph(state: TaskState) -> str {
+    match state {
+        TaskState.Pending => "⏸",
+        TaskState.Running => "▶",
+        TaskState.Done => "✔",
+        TaskState.Failed => "⚠",
+    }
+}
+
+fn node_index_by_id(nodes: Vec<TaskNode>, id: u64) -> Option<u64> {
+    let i = 0u64
+    while i < nodes.len() {
+        if nodes[i].id == id { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+fn node_is_last_sibling(nodes: Vec<TaskNode>, index: u64) -> bool {
+    let parent = nodes[index].parent
+    let j = index + 1u64
+    while j < nodes.len() {
+        if nodes[j].parent == parent { return false }
+        j += 1u64
+    }
+    true
+}
+
+fn node_depth(nodes: Vec<TaskNode>, index: u64) -> u64 {
+    let depth = 0u64
+    let cur = index
+    while nodes[cur].parent != 0u64 {
+        let parent_id = nodes[cur].parent
+        if node_index_by_id(nodes, parent_id) is .Some(pi) {
+            depth += 1u64
+            cur = pi
+        } else {
+            break
+        }
+    }
+    depth
+}
+
+fn node_prefix(nodes: Vec<TaskNode>, index: u64, depth: u64) -> str {
+    let out: str = ""
+    if depth == 0u64 { return out }
+    let ancestors: Vec<u64> = []
+    let c = index
+    while nodes[c].parent != 0u64 {
+        let parent_id = nodes[c].parent
+        if node_index_by_id(nodes, parent_id) is .Some(pi) {
+            ancestors.push(pi)
+            c = pi
+        } else {
+            break
+        }
+    }
+    let a = ancestors.len()
+    while a > 0u64 {
+        a -= 1u64
+        if a == 0u64 {
+            if node_is_last_sibling(nodes, index) {
+                std.text.push(mut out, "└ ")
+            } else {
+                std.text.push(mut out, "├ ")
+            }
+        } else {
+            if node_is_last_sibling(nodes, ancestors[a]) {
+                std.text.push(mut out, "  ")
+            } else {
+                std.text.push(mut out, "│ ")
+            }
+        }
+    }
+    out
+}
+
+/// Render the task tree the way lewkit taskgroup progress does: walk the node list once,
+/// resolve parents by id, draw `├ └ │`, and attach the state glyph and optional message.
+pub fn format_task_tree(nodes: Vec<TaskNode>) -> str {
+    let out: str = ""
+    for i in 0..nodes.len() {
+        let depth = node_depth(nodes, i)
+        std.text.push(mut out, node_prefix(nodes, i, depth))
+        std.text.push(mut out, state_glyph(nodes[i].state))
+        std.text.push(mut out, " ")
+        std.text.push(mut out, nodes[i].name)
+        if nodes[i].message.len() > 0u64 {
+            std.text.push(mut out, ": ")
+            std.text.push(mut out, nodes[i].message)
+        }
+        std.text.push(mut out, "\n")
+    }
+    out
 }
 
 pub layer ConsoleReporter: WorkflowReporter needs { std.sys.Stdio } {
-    fn started(task: WorkflowTask) {
-        std.sys.Stdio.eprintln("[workflow] start ${task.label}")
-    }
-    fn finished(outcome: TaskOutcome) {
-        if outcome.ok {
-            std.sys.Stdio.eprintln("[workflow] done  ${outcome.label}")
-        } else {
-            std.sys.Stdio.eprintln("[workflow] fail  ${outcome.label}: ${outcome.detail}")
+    fn render(nodes: Vec<TaskNode>) {
+        let out = format_task_tree(nodes)
+        try {
+            std.sys.Stdio.write_err_bytes(out)?
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("[workflow] failed to write progress tree"),
         }
     }
 }
@@ -171,7 +283,12 @@ fn ready_task_indices(tasks: Vec<WorkflowTask>, state: Vec<u8>) -> Vec<u64> {
 pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExecutor, WorkflowReporter, std.tasks.Tasks } fails { WorkflowError } {
     validate_workflow(tasks)?
     let state: Vec<u8> = []
-    for _ in 0..tasks.len() { state.push(0u8) }
+    let nodes: Vec<TaskNode> = []
+    for i in 0..tasks.len() {
+        state.push(0u8)
+        nodes.push(TaskNode { id: tasks[i].id, parent: 0u64, name: tasks[i].label.clone(), state: TaskState.Pending, message: "" })
+    }
+    WorkflowReporter.render(nodes)
     let outcomes: Vec<TaskOutcome> = []
     let remaining = tasks.len()
     let ok = true
@@ -189,22 +306,24 @@ pub fn run_workflow(tasks: Vec<WorkflowTask>) -> WorkflowReport needs { TaskExec
         }
         let batch: Vec<WorkflowTask> = []
         for k in 0..ready.len() {
-            batch.push(clone_task(tasks[ready[k]]))
+            let idx = ready[k]
+            batch.push(clone_task(tasks[idx]))
+            nodes[idx].state = TaskState.Running
+            nodes[idx].message = ""
         }
-        let results: Vec<TaskOutcome> = std.tasks.par_map(batch, |task| {
-            WorkflowReporter.started(task)
-            let result = TaskExecutor.execute(task)
-            WorkflowReporter.finished(result)
-            result
-        })
+        WorkflowReporter.render(nodes)
+        let results: Vec<TaskOutcome> = std.tasks.par_map(batch, |task| TaskExecutor.execute(task))
         let failed = false
         for k in 0..ready.len() {
             let idx = ready[k]
             state[idx] = if results[k].ok { 2u8 } else { 3u8 }
+            nodes[idx].state = if results[k].ok { TaskState.Done } else { TaskState.Failed }
+            nodes[idx].message = results[k].detail.clone()
             outcomes.push(results[k].clone())
             remaining -= 1u64
             if !results[k].ok { failed = true }
         }
+        WorkflowReporter.render(nodes)
         if failed {
             ok = false
             break

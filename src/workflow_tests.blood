@@ -84,3 +84,17 @@ test "command_task keeps its label" {
     let t = command_task(7u64, "linux-amd64-appimage", "true", [], "")
     assert t.label == "linux-amd64-appimage"
 }
+
+test "progress tree walks parent links and draws connectors" {
+    let nodes: Vec<TaskNode> = [
+        TaskNode { id: 1u64, parent: 0u64, name: "build", state: TaskState.Running, message: "" }
+        TaskNode { id: 2u64, parent: 1u64, name: "linux", state: TaskState.Done, message: "ok" }
+        TaskNode { id: 3u64, parent: 1u64, name: "mac", state: TaskState.Failed, message: "boom" }
+        TaskNode { id: 4u64, parent: 0u64, name: "package", state: TaskState.Pending, message: "" }
+    ]
+    let out = format_task_tree(nodes)
+    assert out.contains("▶ build\n")
+    assert out.contains("├ ✔ linux: ok\n")
+    assert out.contains("└ ⚠ mac: boom\n")
+    assert out.contains("⏸ package\n")
+}
