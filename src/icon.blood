@@ -1,0 +1,552 @@
+namespace bloody_apps
+
+/// One generated Android launcher icon PNG.
+pub struct AndroidIcon {
+    pub dir: str
+    pub density: u16
+    pub size: u32
+    pub asset_path: str
+    pub png: Vec<u8>
+}
+
+struct IconImage {
+    w: u32
+    h: u32
+    rgba: Vec<u8>
+}
+
+const ICON_CHUNK_STRING: u16 = 0x0001
+const ICON_ARSC_TABLE: u16 = 0x0002
+const ICON_ARSC_PACKAGE: u16 = 0x0200
+const ICON_ARSC_TYPE: u16 = 0x0201
+const ICON_ARSC_SPEC: u16 = 0x0202
+const ICON_ARSC_NO_INDEX: u32 = 0xffffffff
+
+fn icon_paeth(a: u8, b: u8, c: u8) -> u8 {
+    let ai = a.to_i64()
+    let bi = b.to_i64()
+    let ci = c.to_i64()
+    let p = ai + bi - ci
+    let pa = if p >= ai { p - ai } else { ai - p }
+    let pb = if p >= bi { p - bi } else { bi - p }
+    let pc = if p >= ci { p - ci } else { ci - p }
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+fn png_decode(raw: [u8]) -> IconImage fails { Error } {
+    if raw.len() < 8u64 { fail .Invalid { message: "icon PNG is too short" } }
+    if raw[0] != 0x89u8 || raw[1] != 0x50u8 || raw[2] != 0x4Eu8 || raw[3] != 0x47u8 ||
+       raw[4] != 0x0Du8 || raw[5] != 0x0Au8 || raw[6] != 0x1Au8 || raw[7] != 0x0Au8 {
+        fail .Invalid { message: "icon is not a PNG file" }
+    }
+    let w = 0u32
+    let h = 0u32
+    let bit_depth = 0u8
+    let color_type = 0u8
+    let interlace = 0u8
+    let palette: Vec<u8> = []
+    let trns: Vec<u8> = []
+    let idat = std.bytes.Bytes.new()
+    let at = 8u64
+    let saw_ihdr = false
+    let saw_iend = false
+    while at + 12u64 <= raw.len() {
+        let len = std.bytes.load_u32_be(raw, at).to_u64()
+        if at + 12u64 + len > raw.len() { fail .Invalid { message: "truncated PNG chunk" } }
+        let typ = std.bytes.load_u32_be(raw, at + 4u64)
+        let d0 = at + 8u64
+        let d1 = d0 + len
+        if typ == 0x49484452u32 {
+            if len < 13u64 { fail .Invalid { message: "malformed PNG IHDR" } }
+            w = std.bytes.load_u32_be(raw, d0)
+            h = std.bytes.load_u32_be(raw, d0 + 4u64)
+            bit_depth = raw[d0 + 8u64]
+            color_type = raw[d0 + 9u64]
+            if raw[d0 + 10u64] != 0u8 || raw[d0 + 11u64] != 0u8 {
+                fail .Unsupported { message: "unsupported PNG compression/filter" }
+            }
+            interlace = raw[d0 + 12u64]
+            saw_ihdr = true
+        } else if typ == 0x504C5445u32 {
+            palette.push_bytes(raw[d0..d1])
+        } else if typ == 0x74524E53u32 {
+            trns.push_bytes(raw[d0..d1])
+        } else if typ == 0x49444154u32 {
+            idat.push_bytes(raw[d0..d1])
+        } else if typ == 0x49454E44u32 {
+            saw_iend = true
+            break
+        }
+        at += 12u64 + len
+    }
+    if !saw_ihdr || !saw_iend { fail .Invalid { message: "PNG missing IHDR/IEND" } }
+    if w == 0u32 || h == 0u32 || w > 4096u32 || h > 4096u32 { fail .Invalid { message: "unsupported PNG dimensions" } }
+    if bit_depth != 8u8 { fail .Unsupported { message: "only 8-bit PNG icons are supported" } }
+    if interlace != 0u8 { fail .Unsupported { message: "interlaced PNG icons are not supported" } }
+    let channels: u64 = if color_type == 0u8 || color_type == 3u8 {
+        1u64
+    } else if color_type == 2u8 {
+        3u64
+    } else if color_type == 4u8 {
+        2u64
+    } else if color_type == 6u8 {
+        4u64
+    } else {
+        fail .Unsupported { message: "unsupported PNG color type ${color_type}" }
+    }
+    if color_type == 3u8 {
+        if palette.len() < 3u64 { fail .Invalid { message: "indexed PNG missing palette" } }
+    }
+    let row_bytes = w.to_u64() * channels
+    let expected = h.to_u64() * (1u64 + row_bytes)
+    let opts = std.compress.deflate.Options { max_out: expected + 1u64, max_blocks: 1_000_000u64, size_hint: expected }
+    let inflated = try {
+        std.compress.deflate.inflate_zlib(idat.view_of(), opts)?
+    } catch {
+        _ => fail .Invalid { message: "invalid PNG deflate stream" },
+    }
+    if inflated.len() < expected { fail .Invalid { message: "PNG pixel data too short" } }
+    let rgba: Vec<u8> = []
+    let prev: Vec<u8> = []
+    let k = 0u64
+    while k < row_bytes {
+        prev.push_byte(0u8)
+        k += 1u64
+    }
+    let y = 0u64
+    while y < h.to_u64() {
+        let base = y * (1u64 + row_bytes)
+        let filt = inflated[base]
+        let row: Vec<u8> = []
+        let i = 0u64
+        while i < row_bytes {
+            let raw_b = inflated[base + 1u64 + i]
+            let left = if i >= channels { row[i - channels] } else { 0u8 }
+            let up = prev[i]
+            let ul = if i >= channels { prev[i - channels] } else { 0u8 }
+            let v: u8 = if filt == 0u8 {
+                raw_b
+            } else if filt == 1u8 {
+                ((raw_b.to_u32() + left.to_u32()) & 0xFFu32).to_u8()
+            } else if filt == 2u8 {
+                ((raw_b.to_u32() + up.to_u32()) & 0xFFu32).to_u8()
+            } else if filt == 3u8 {
+                let l = left.to_u32()
+                let u = up.to_u32()
+                ((raw_b.to_u32() + ((l + u) >> 1u32)) & 0xFFu32).to_u8()
+            } else if filt == 4u8 {
+                ((raw_b.to_u32() + icon_paeth(left, up, ul).to_u32()) & 0xFFu32).to_u8()
+            } else {
+                fail .Invalid { message: "unsupported PNG row filter ${filt}" }
+            }
+            row.push_byte(v)
+            i += 1u64
+        }
+        let x = 0u64
+        while x < w.to_u64() {
+            if color_type == 0u8 {
+                let g = row[x]
+                rgba.push_byte(g); rgba.push_byte(g); rgba.push_byte(g); rgba.push_byte(255u8)
+            } else if color_type == 4u8 {
+                let g = row[x * 2u64]
+                rgba.push_byte(g); rgba.push_byte(g); rgba.push_byte(g); rgba.push_byte(row[x * 2u64 + 1u64])
+            } else if color_type == 2u8 {
+                rgba.push_byte(row[x * 3u64])
+                rgba.push_byte(row[x * 3u64 + 1u64])
+                rgba.push_byte(row[x * 3u64 + 2u64])
+                rgba.push_byte(255u8)
+            } else if color_type == 6u8 {
+                rgba.push_byte(row[x * 4u64])
+                rgba.push_byte(row[x * 4u64 + 1u64])
+                rgba.push_byte(row[x * 4u64 + 2u64])
+                rgba.push_byte(row[x * 4u64 + 3u64])
+            } else {
+                let idx = row[x].to_u64()
+                if idx * 3u64 + 2u64 >= palette.len() {
+                    rgba.push_byte(0u8); rgba.push_byte(0u8); rgba.push_byte(0u8); rgba.push_byte(0u8)
+                } else {
+                    rgba.push_byte(palette[idx * 3u64])
+                    rgba.push_byte(palette[idx * 3u64 + 1u64])
+                    rgba.push_byte(palette[idx * 3u64 + 2u64])
+                    rgba.push_byte(if idx < trns.len() { trns[idx] } else { 255u8 })
+                }
+            }
+            x += 1u64
+        }
+        let j = 0u64
+        while j < row_bytes {
+            prev[j] = row[j]
+            j += 1u64
+        }
+        y += 1u64
+    }
+    IconImage { w, h, rgba }
+}
+
+fn icon_sample_ch(img: IconImage, x: u32, y: u32, ch: u64) -> f64 {
+    let idx = (y.to_u64() * img.w.to_u64() + x.to_u64()) * 4u64 + ch
+    img.rgba[idx].to_f64()
+}
+
+fn png_resize(img: IconImage, out_w: u32, out_h: u32) -> IconImage {
+    if img.w == out_w && img.h == out_h {
+        return IconImage { w: img.w, h: img.h, rgba: img.rgba.clone() }
+    }
+    let rgba: Vec<u8> = []
+    let oy = 0u64
+    while oy < out_h.to_u64() {
+        let fy = ((oy.to_f64() + 0.5) * img.h.to_f64() / out_h.to_f64()) - 0.5
+        let ycl = if fy < 0.0 { 0.0 } else if fy > (img.h - 1u32).to_f64() { (img.h - 1u32).to_f64() } else { fy }
+        let y0 = std.f64.floor(ycl).to_u32()
+        let y1 = if y0 + 1u32 < img.h { y0 + 1u32 } else { y0 }
+        let ty = ycl - y0.to_f64()
+        let ox = 0u64
+        while ox < out_w.to_u64() {
+            let fx = ((ox.to_f64() + 0.5) * img.w.to_f64() / out_w.to_f64()) - 0.5
+            let xcl = if fx < 0.0 { 0.0 } else if fx > (img.w - 1u32).to_f64() { (img.w - 1u32).to_f64() } else { fx }
+            let x0 = std.f64.floor(xcl).to_u32()
+            let x1 = if x0 + 1u32 < img.w { x0 + 1u32 } else { x0 }
+            let tx = xcl - x0.to_f64()
+            let ch = 0u64
+            while ch < 4u64 {
+                let p00 = icon_sample_ch(img, x0, y0, ch)
+                let p10 = icon_sample_ch(img, x1, y0, ch)
+                let p01 = icon_sample_ch(img, x0, y1, ch)
+                let p11 = icon_sample_ch(img, x1, y1, ch)
+                let top = p00 + (p10 - p00) * tx
+                let bot = p01 + (p11 - p01) * tx
+                let v = top + (bot - top) * ty
+                let c = if v < 0.0 { 0.0 } else if v > 255.0 { 255.0 } else { v }
+                rgba.push_byte((c + 0.5).to_u8())
+                ch += 1u64
+            }
+            ox += 1u64
+        }
+        oy += 1u64
+    }
+    IconImage { w: out_w, h: out_h, rgba }
+}
+
+fn png_push_chunk(mut out: std.bytes.Bytes, typ: str, data: [u8]) {
+    let tb = std.bytes.of_str(typ)
+    out.push_u32_be(data.len().to_u32())
+    out.push_bytes(tb.view_of())
+    out.push_bytes(data)
+    let combined: Vec<u8> = []
+    combined.push_bytes(tb.view_of())
+    combined.push_bytes(data)
+    out.push_u32_be(std.hash.crc32(combined.view_of()))
+}
+
+fn png_encode(img: IconImage) -> Vec<u8> {
+    let scan = std.bytes.Bytes.new()
+    let y = 0u64
+    while y < img.h.to_u64() {
+        scan.push_byte(0u8)
+        let start = y * img.w.to_u64() * 4u64
+        scan.push_bytes(img.rgba[start..start + img.w.to_u64() * 4u64])
+        y += 1u64
+    }
+    let compressed = std.compress.deflate.deflate_zlib_level(scan.view_of(), 6u8)
+    let ihdr = std.bytes.Bytes.new()
+    ihdr.push_u32_be(img.w)
+    ihdr.push_u32_be(img.h)
+    ihdr.push_byte(8u8)
+    ihdr.push_byte(6u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    ihdr.push_byte(0u8)
+    let out = std.bytes.Bytes.new()
+    out.push_byte(0x89u8)
+    out.push_byte(0x50u8)
+    out.push_byte(0x4Eu8)
+    out.push_byte(0x47u8)
+    out.push_byte(0x0Du8)
+    out.push_byte(0x0Au8)
+    out.push_byte(0x1Au8)
+    out.push_byte(0x0Au8)
+    png_push_chunk(mut out, "IHDR", ihdr.view_of())
+    png_push_chunk(mut out, "IDAT", compressed.view_of())
+    png_push_chunk(mut out, "IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn default_icon_mark() -> IconImage {
+    let s = 192u64
+    let rgba: Vec<u8> = []
+    let y = 0u64
+    while y < s {
+        let x = 0u64
+        while x < s {
+            let cx = x.to_f64() + 0.5
+            let cy = y.to_f64() + 0.5
+            let radius = 40.0
+            let inside = if cx < radius && cy < radius {
+                let dx = radius - cx
+                let dy = radius - cy
+                dx * dx + dy * dy <= radius * radius
+            } else if cx > s.to_f64() - radius && cy < radius {
+                let dx = cx - (s.to_f64() - radius)
+                let dy = radius - cy
+                dx * dx + dy * dy <= radius * radius
+            } else if cx > s.to_f64() - radius && cy > s.to_f64() - radius {
+                let dx = cx - (s.to_f64() - radius)
+                let dy = cy - (s.to_f64() - radius)
+                dx * dx + dy * dy <= radius * radius
+            } else if cx < radius && cy > s.to_f64() - radius {
+                let dx = radius - cx
+                let dy = cy - (s.to_f64() - radius)
+                dx * dx + dy * dy <= radius * radius
+            } else {
+                true
+            }
+            if inside {
+                let t = (x + y).to_f64() / (2.0 * s.to_f64())
+                let r = (28.0 + 72.0 * t).to_u8()
+                let g = (40.0 + 70.0 * t).to_u8()
+                let b = (92.0 + 140.0 * t).to_u8()
+                rgba.push_byte(r); rgba.push_byte(g); rgba.push_byte(b); rgba.push_byte(255u8)
+            } else {
+                rgba.push_byte(0u8); rgba.push_byte(0u8); rgba.push_byte(0u8); rgba.push_byte(0u8)
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let img = IconImage { w: 192u32, h: 192u32, rgba }
+    // A bold white B mark (3x5 bitmap scaled 18px), centered.
+    let rows: [u64; 5] = [6u64, 5u64, 6u64, 5u64, 6u64]
+    let unit = 18u64
+    let ox = (192u64 - 3u64 * unit) / 2u64
+    let oy = (192u64 - 5u64 * unit) / 2u64
+    let gy = 0u64
+    while gy < 5u64 {
+        let gx = 0u64
+        while gx < 3u64 {
+            if (rows[gy] & (4u64 >> gx)) != 0u64 {
+                let dy = 0u64
+                while dy < unit {
+                    let dx = 0u64
+                    while dx < unit {
+                        let px = ox + gx * unit + dx
+                        let py = oy + gy * unit + dy
+                        let idx = (py * 192u64 + px) * 4u64
+                        img.rgba[idx] = 245u8
+                        img.rgba[idx + 1u64] = 248u8
+                        img.rgba[idx + 2u64] = 255u8
+                        img.rgba[idx + 3u64] = 255u8
+                        dx += 1u64
+                    }
+                    dy += 1u64
+                }
+            }
+            gx += 1u64
+        }
+        gy += 1u64
+    }
+    img
+}
+
+/// Generate the five Android mipmap launcher PNGs from cfg.icon (or the built-in mark).
+pub fn build_android_icons(cfg: Config, base: str) -> Vec<AndroidIcon> needs { std.sys.Host } fails { Error } {
+    let master = if cfg.icon.trim().len() > 0u64 {
+        let path = absolute(master_path(base, cfg.icon))?
+        let raw = read_bytes(path)?
+        png_decode(raw)?
+    } else {
+        default_icon_mark()
+    }
+    let out: Vec<AndroidIcon> = []
+    for spec in [
+        ("mipmap-mdpi", 160u16, 48u32),
+        ("mipmap-hdpi", 240u16, 72u32),
+        ("mipmap-xhdpi", 320u16, 96u32),
+        ("mipmap-xxhdpi", 480u16, 144u32),
+        ("mipmap-xxxhdpi", 640u16, 192u32),
+    ] {
+        let dir = spec.0
+        let density = spec.1
+        let size = spec.2
+        let scaled = png_resize(master, size, size)
+        let png = png_encode(scaled)
+        out.push(AndroidIcon {
+            dir: dir.clone()
+            density
+            size
+            asset_path: "res/${dir}/ic_launcher.png"
+            png
+        })
+    }
+    out
+}
+
+fn arsc_append_utf16(mut data: std.bytes.Bytes, s: str) {
+    let units: Vec<u16> = []
+    for c in s.chars() {
+        if c >= 0x10000u32 {
+            let v = c - 0x10000u32
+            units.push((0xD800u32 + (v >> 10u32)).to_u16())
+            units.push((0xDC00u32 + (v & 0x3FFu32)).to_u16())
+        } else {
+            units.push(c.to_u16())
+        }
+    }
+    let n = units.len()
+    if n >= 0x8000u64 {
+        data.push_u16_le(((n >> 16u64) | 0x8000u64).to_u16())
+        data.push_u16_le(n.to_u16())
+    } else {
+        data.push_u16_le(n.to_u16())
+    }
+    for u in units {
+        data.push_u16_le(u)
+    }
+    data.push_u16_le(0u16)
+}
+
+fn arsc_string_pool(list: Vec<str>) -> Vec<u8> {
+    let data = std.bytes.Bytes.new()
+    let offsets: Vec<u32> = []
+    for s in list {
+        offsets.push(data.len().to_u32())
+        arsc_append_utf16(mut data, s)
+    }
+    let header_size = 28u64
+    let strings_start = header_size + 4u64 * offsets.len()
+    let size0 = strings_start + data.len()
+    let pad = (4u64 - (size0 % 4u64)) % 4u64
+    let p = 0u64
+    while p < pad { data.push_byte(0u8); p += 1u64 }
+    let total = strings_start + data.len()
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(ICON_CHUNK_STRING)
+    buf.push_u16_le(header_size.to_u16())
+    buf.push_u32_le(total.to_u32())
+    buf.push_u32_le(offsets.len().to_u32())
+    buf.push_u32_le(0u32)
+    buf.push_u32_le(0u32)
+    buf.push_u32_le(strings_start.to_u32())
+    buf.push_u32_le(0u32)
+    for off in offsets { buf.push_u32_le(off) }
+    buf.push_bytes(data.view_of())
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn arsc_spec(type_id: u8, count: u64) -> Vec<u8> {
+    let size = 16u64 + 4u64 * count
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(ICON_ARSC_SPEC)
+    buf.push_u16_le(16u16)
+    buf.push_u32_le(size.to_u32())
+    buf.push_byte(type_id)
+    buf.push_byte(0u8); buf.push_byte(0u8); buf.push_byte(0u8)
+    buf.push_u32_le(count.to_u32())
+    let i = 0u64
+    while i < count { buf.push_u32_le(0u32); i += 1u64 }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+fn arsc_type(type_id: u8, density: u16, keys: Vec<u32>, values: Vec<u32>) -> Vec<u8> {
+    let n = values.len()
+    let config_size = 36u64
+    let header_size = 20u64 + config_size
+    let entries_start = header_size + 4u64 * n
+    let size = entries_start + 16u64 * n
+    let buf = std.bytes.Bytes.new()
+    buf.push_u16_le(ICON_ARSC_TYPE)
+    buf.push_u16_le(header_size.to_u16())
+    buf.push_u32_le(size.to_u32())
+    buf.push_byte(type_id)
+    buf.push_byte(0u8); buf.push_byte(0u8); buf.push_byte(0u8)
+    buf.push_u32_le(n.to_u32())
+    buf.push_u32_le(entries_start.to_u32())
+    // ResTable_config: 36 bytes; density at offset 14, sdkVersion at offset 24.
+    let cfg = std.bytes.Bytes.new()
+    cfg.push_u32_le(config_size.to_u32())
+    let ci = 4u64
+    while ci < 36u64 {
+        if ci == 14u64 {
+            cfg.push_u16_le(density)
+            ci += 2u64
+        } else if ci == 24u64 {
+            cfg.push_u16_le(0u16)
+            ci += 2u64
+        } else {
+            cfg.push_byte(0u8)
+            ci += 1u64
+        }
+    }
+    buf.push_bytes(cfg.view_of())
+    let i = 0u64
+    while i < n { buf.push_u32_le((i * 16u64).to_u32()); i += 1u64 }
+    let j = 0u64
+    while j < n {
+        buf.push_u16_le(8u16)
+        buf.push_u16_le(0u16)
+        buf.push_u32_le(keys[j])
+        buf.push_u16_le(8u16)
+        buf.push_byte(0u8)
+        buf.push_byte(3u8) // TYPE_STRING
+        buf.push_u32_le(values[j])
+        j += 1u64
+    }
+    std.bytes.Bytes.into_vec(move buf)
+}
+
+/// Build resources.arsc binding app_name and mipmap/ic_launcher (5 densities).
+pub fn android_resources_arsc(cfg: Config, icons: Vec<AndroidIcon>) -> Vec<u8> {
+    let str_pool: Vec<str> = []
+    str_pool.push(cfg.app_name.clone())
+    let icon_string_idx: Vec<u32> = []
+    for icon in icons {
+        icon_string_idx.push(str_pool.len().to_u32())
+        str_pool.push(icon.asset_path.clone())
+    }
+    let type_names: Vec<str> = ["mipmap", "string"]
+    let key_names: Vec<str> = ["ic_launcher", "app_name"]
+    let type_pool = arsc_string_pool(type_names)
+    let key_pool = arsc_string_pool(key_names)
+    let global_pool = arsc_string_pool(str_pool)
+    let kids = std.bytes.Bytes.new()
+    // type 1: mipmap/ic_launcher (default density + each density)
+    kids.push_bytes(arsc_spec(1u8, 1u64).view_of())
+    kids.push_bytes(arsc_type(1u8, 0u16, [0u32], [icon_string_idx[0]]).view_of())
+    let d_i = 0u64
+    while d_i < icons.len() {
+        kids.push_bytes(arsc_type(1u8, icons[d_i].density, [0u32], [icon_string_idx[d_i]]).view_of())
+        d_i += 1u64
+    }
+    // type 2: string/app_name
+    kids.push_bytes(arsc_spec(2u8, 1u64).view_of())
+    kids.push_bytes(arsc_type(2u8, 0u16, [1u32], [0u32]).view_of())
+    let header_size = 288u64
+    let pkg_size = header_size + type_pool.len() + key_pool.len() + kids.len()
+    let pkg = std.bytes.Bytes.new()
+    pkg.push_u16_le(ICON_ARSC_PACKAGE)
+    pkg.push_u16_le(header_size.to_u16())
+    pkg.push_u32_le(pkg_size.to_u32())
+    pkg.push_u32_le(0x7fu32)
+    let name_units: Vec<u16> = []
+    for c in cfg.package_id.chars() {
+        if c < 0x10000u32 && name_units.len() < 128u64 { name_units.push(c.to_u16()) }
+    }
+    for u in name_units { pkg.push_u16_le(u) }
+    while pkg.len() < 268u64 { pkg.push_byte(0u8) }
+    pkg.push_u32_le(header_size.to_u32())
+    pkg.push_u32_le(1u32) // lastPublicType
+    pkg.push_u32_le((header_size + type_pool.len()).to_u32())
+    pkg.push_u32_le(1u32) // lastPublicKey
+    while pkg.len() < header_size { pkg.push_byte(0u8) }
+    pkg.push_bytes(type_pool.view_of())
+    pkg.push_bytes(key_pool.view_of())
+    pkg.push_bytes(kids.view_of())
+    let total = 12u64 + global_pool.len() + pkg.len()
+    let out = std.bytes.Bytes.new()
+    out.push_u16_le(ICON_ARSC_TABLE)
+    out.push_u16_le(12u16)
+    out.push_u32_le(total.to_u32())
+    out.push_u32_le(1u32)
+    out.push_bytes(global_pool.view_of())
+    out.push_bytes(pkg.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}

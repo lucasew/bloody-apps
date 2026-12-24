@@ -788,8 +788,14 @@ pub fn package_android(cfg: Config, base: str, lib_path: str, out_apk: str, goar
         absolute(default_artifact_path(base, resolved, "android", arch, "apk"))?
     }
     let manifest_bin = android_manifest_axml(resolved)?
+    let icons = build_android_icons(resolved, base)?
+    let arsc = android_resources_arsc(resolved, icons)
     let entries: Vec<ZipEntry> = []
     entries.push(ZipEntry { path: "AndroidManifest.xml", body: manifest_bin })
+    entries.push(ZipEntry { path: "resources.arsc", body: arsc })
+    for icon in icons {
+        entries.push(ZipEntry { path: icon.asset_path.clone(), body: icon.png.clone() })
+    }
     entries.push(ZipEntry { path: "lib/${abi}/lib${stem}.so", body: read_bytes(lib)? })
     write_zip(out, mut entries)?
     sign_android_apk(out)?

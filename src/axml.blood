@@ -16,6 +16,7 @@ const AXML_END_ELEMENT: u16 = 0x0103
 const AXML_CDATA: u16 = 0x0104
 const AXML_NO_INDEX: u32 = 0xffffffff
 
+const AXML_TYPE_REFERENCE: u8 = 0x01
 const AXML_TYPE_STRING: u8 = 0x03
 const AXML_TYPE_INT_DEC: u8 = 0x10
 const AXML_TYPE_INT_HEX: u8 = 0x11
@@ -66,9 +67,14 @@ pub fn a_plain_str(name: str, raw: str) -> AXmlAttr {
     AXmlAttr { ns: "", name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_STRING, data: 0 }
 }
 
+pub fn a_ref(name: str, raw: str, value: u32) -> AXmlAttr {
+    AXmlAttr { ns: ANDROID_NS.clone(), name: name.clone(), raw: raw.clone(), kind: AXML_TYPE_REFERENCE, data: value }
+}
+
 fn android_attr_id(name: str) -> Option<u32> {
     match name {
         "label" => .Some(0x01010001),
+        "icon" => .Some(0x01010002),
         "name" => .Some(0x01010003),
         "hasCode" => .Some(0x0101000c),
         "debuggable" => .Some(0x0101000f),
@@ -512,11 +518,13 @@ pub fn android_manifest_node(cfg: Config) -> AXmlNode {
         kids: activity_kids,
     }
 
+    let _ = cfg.app_name
     let application = AXmlNode {
         name: "application",
         text: "",
         attrs: [
-            a_str("label", cfg.app_name),
+            a_ref("label", "@string/app_name", 0x7f020000u32),
+            a_ref("icon", "@mipmap/ic_launcher", 0x7f010000u32),
             a_bool("hasCode", false),
             a_bool("debuggable", true),
             a_bool("extractNativeLibs", true),
