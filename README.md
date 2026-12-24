@@ -131,10 +131,12 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
   evolving. `build android-<arch>-apk` and `build ios-<arch>-ipa` fully package an existing Blood/native
   library or `.app`; building the mobile runtime from a desktop-only Blood project
   may need the matching Blood host adapter exports for your app.
-- Cross builds use minimal pure-Blood FFI WindowHost backends. The macOS host opens a
-  minimal AppKit window/event loop; the non-Apple hosts are linkage-complete stubs until
-  native window backends land. Use `--binary`, `--lib`, and `--app` to package real
-  native binaries produced on each platform.
+- Cross builds use pure-Blood FFI WindowHost backends. The macOS host opens a minimal
+  AppKit window/event loop; the Android host is a code-less `ANativeActivity` backend with
+  software framebuffer rendering, real Android font rasterization (`android.graphics` via
+  JNI), system-bar/cutout/IME dead-zone insets, and soft-keyboard text input. Linux and
+  Windows hosts remain linkage-complete stubs until native window backends land. Use
+  `--binary`, `--lib`, and `--app` to package real native binaries produced on each platform.
 - Windows `.exe` packaging copies the Blood binary; icon/version resource stamping
   is not implemented yet.
 
@@ -168,10 +170,12 @@ Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `tic
 | `src/scaffold.blood` | `new_app` and mac/ios/android host metadata scaffolds, Info.plist and manifest writers |
 | `src/workflow.blood` | In-house workflow graph/task scheduler with injected `TaskExecutor` + `WorkflowReporter` service layers (`build-all`) |
 | `src/build.blood` | Target parsing, pure-FFI cross staging (`mise.build.toml` envs), Linux trailer, macOS/iOS bundles, IPA/APK packagers, `run` launchers |
-| `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Linux/Windows/Android targets |
+| `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Linux/Windows targets |
+| `src/android_ffi.blood` | Embedded pure-Blood Android WindowHost over `ANativeActivity` (framebuffer renderer, JNI text, insets, IME) |
 | `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot/x64 IR patch, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |
 | `src/axml.blood` | Binary Android XML manifest writer for APK packaging |
-| `src/zip.blood` | Stored ZIP writer used for IPA and APK bundles |
+| `src/icon.blood` | Android launcher PNG generation and `resources.arsc` writer |
+| `src/zip.blood` | Stored ZIP writer (4-byte aligned) used for IPA and APK bundles |
 | `src/trailer.blood` | Linux AppImage trailer writer |
 | `src/desktop.blood` | FreeDesktop entry generation |
 | `src/naming.blood` | Product, package, path, and artifact naming |

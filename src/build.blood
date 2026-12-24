@@ -429,15 +429,19 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     write_text(main_path, wired)?
     make_dir_all(std.path.join(stage, "macstubs"))?
     write_text(std.path.join(stage, "macstubs/libobjc.tbd"), mac_ffi_stub_tbd())?
-    write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
-    write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
-    write_text(std.path.join(stage, "unix_stubs.c"), ffi_unix_stubs_c())?
+    if platform == "android" {
+        write_text(std.path.join(stage, "empty.ll"), "target triple = \"aarch64-unknown-linux-android\"\n")?
+    } else {
+        write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
+        write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
+        write_text(std.path.join(stage, "unix_stubs.c"), ffi_unix_stubs_c())?
+    }
 }
 
 priv fn ensure_android_stubs(zig: str, stage: str) -> () needs { std.sys.Host } fails { Error } {
     let dir = std.path.join(stage, "andstubs")
     make_dir_all(dir)?
-    let empty = std.path.join(stage, "empty.c")
+    let empty = std.path.join(stage, "empty.ll")
     for name in ["libc.so", "libandroid.so", "liblog.so", "libdl.so", "libm.so"] {
         let out = std.path.join(dir, name)
         if exists(out)? { continue }

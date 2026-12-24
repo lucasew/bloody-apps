@@ -1367,6 +1367,18 @@ priv fn zigcc_target_for(flag: str) -> str {
     t.clone()
 }
 
+priv fn patch_android_ll(path: str) -> () needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bloody-apps: zig cc: failed to read Android IR"); return },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("bloody-apps: zig cc: malformed Android IR"); return },
+    }
+    if !raw.contains("@atexit") { return }
+    let fixed = std.text.replace(raw, "@atexit", "@bloody_android_atexit")
+    let _ = try { std.sys.write_text(path, fixed)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloody-apps: zig cc: failed to patch Android IR") }
+}
+
 priv fn patch_x64_macos_ll_text(text: str) -> str {
     let marker = "i32 trunc (i64 sub ("
     let end_marker = " to i32)"
@@ -1566,7 +1578,11 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if a.contains(".blood/pkgs/") && zigcc_is_skipped_source(a) {
             orig = a.clone()
-            out.push("${stage}/empty.c")
+            if target == "aarch64-linux-android" {
+                out.push("${stage}/empty.ll")
+            } else {
+                out.push("${stage}/empty.c")
+            }
             i += 1u64
             continue
         }
@@ -1597,6 +1613,9 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if target == "x86_64-macos" && std.text.ends_with(a, ".ll") {
             patch_x64_macos_ll(a)
+        }
+        if target == "aarch64-linux-android" && std.text.ends_with(a, ".ll") {
+            patch_android_ll(a)
         }
         out.push(a.clone())
         i += 1u64
@@ -1660,6 +1679,7 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if raw.len() > 0u64 {
             let fixed = std.text.replace(raw, "${stage}/empty.c", orig)
+            let fixed = std.text.replace(fixed, "${stage}/empty.ll", orig)
             let _ = try {
                 std.sys.write_text(mf, fixed)?
             } catch {

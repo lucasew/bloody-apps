@@ -17,6 +17,7 @@ pub fn zip_store_bytes(mut files: Vec<ZipEntry>) -> Vec<u8> {
         let crc = std.hash.crc32(entry.body.view_of())
         let size = entry.body.len()
         let offset = body.len()
+        let extra = zip_align_extra(offset, name_bytes.len())
         body.push_u32_le(0x04034b50)
         body.push_u16_le(20)
         body.push_u16_le(0)
@@ -27,10 +28,11 @@ pub fn zip_store_bytes(mut files: Vec<ZipEntry>) -> Vec<u8> {
         body.push_u32_le(size.to_u32())
         body.push_u32_le(size.to_u32())
         body.push_u16_le(name_bytes.len().to_u16())
-        body.push_u16_le(0)
+        body.push_u16_le(extra.len().to_u16())
         body.push_bytes(name_bytes.view_of())
+        body.push_bytes(extra)
         body.push_bytes(entry.body.view_of())
-        records.push(ZipCentral { name: entry.path.clone(), crc, size, offset })
+        records.push(ZipCentral { name: entry.path.clone(), crc, size, offset, extra })
     }
     let central_offset = body.len()
     for rec in records {
@@ -46,13 +48,14 @@ pub fn zip_store_bytes(mut files: Vec<ZipEntry>) -> Vec<u8> {
         body.push_u32_le(rec.size.to_u32())
         body.push_u32_le(rec.size.to_u32())
         body.push_u16_le(name_bytes.len().to_u16())
-        body.push_u16_le(0)
+        body.push_u16_le(rec.extra.len().to_u16())
         body.push_u16_le(0)
         body.push_u16_le(0)
         body.push_u16_le(0)
         body.push_u32_le(0)
         body.push_u32_le(rec.offset.to_u32())
         body.push_bytes(name_bytes.view_of())
+        body.push_bytes(rec.extra.view_of())
     }
     let central_size = body.len() - central_offset
     let count = records.len()
@@ -72,6 +75,25 @@ priv struct ZipCentral {
     crc: u32
     size: u64
     offset: u64
+    extra: Vec<u8>
+}
+
+/// Padding extra field so stored entry data starts on a 4-byte boundary.
+/// Mirrors zipalign: field id 0, length pad-4, zero payload.
+priv fn zip_align_extra(offset: u64, name_len: u64) -> Vec<u8> {
+    let base = offset + 30u64 + name_len
+    let pad = (4u64 - (base % 4u64)) % 4u64
+    let out: Vec<u8> = []
+    if pad == 0u64 { return out }
+    let total = if pad < 4u64 { pad + 4u64 } else { pad }
+    out.push_u16_le(0u16)
+    out.push_u16_le((total - 4u64).to_u16())
+    let i = 4u64
+    while i < total {
+        out.push_byte(0u8)
+        i += 1u64
+    }
+    out
 }
 
 priv fn sort_zip_entries(mut files: Vec<ZipEntry>) {

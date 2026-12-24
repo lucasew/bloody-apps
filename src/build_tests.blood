@@ -281,3 +281,29 @@ test "regular build without binary on linux fails on missing project" {
         assert failed
     }
 }
+
+test "zip stores entries uncompressed and four-byte aligned" {
+    let files: Vec<ZipEntry> = []
+    files.push(ZipEntry { path: "lib/arm64-v8a/libdemo.so", body: std.bytes.of_str("ELF") })
+    files.push(ZipEntry { path: "resources.arsc", body: std.bytes.of_str("ARSCDATA") })
+    files.push(ZipEntry { path: "AndroidManifest.xml", body: std.bytes.of_str("XML") })
+    let raw = zip_store_bytes(mut files)
+    let bytes = raw.view_of()
+    let at = 0u64
+    let saw_arsc = false
+    while at + 30u64 <= bytes.len() && std.bytes.load_u32_le(bytes, at) == 0x04034b50u32 {
+        let method = std.bytes.load_u16_le(bytes, at + 8u64)
+        let size = std.bytes.load_u32_le(bytes, at + 18u64).to_u64()
+        let name_len = std.bytes.load_u16_le(bytes, at + 26u64).to_u64()
+        let extra_len = std.bytes.load_u16_le(bytes, at + 28u64).to_u64()
+        let data = at + 30u64 + name_len + extra_len
+        assert method == 0u16
+        assert (data % 4u64) == 0u64
+        if name_len == 14u64 && bytes[at + 30u64] == 'r' {
+            saw_arsc = true
+        }
+        at = data + size
+    }
+    assert at > 0u64
+    assert saw_arsc
+}
