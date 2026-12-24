@@ -1,0 +1,79 @@
+// Sound: sink selection, simulated audio playback, waveform, and mix output.
+// Port of lewkit's examples/app/sound to a native pkg/ui app.
+namespace examples_sound
+
+@derive(Copy, Eq, Show) pub enum Msg { Toggle, Tick, Sink, Mix }
+
+@derive(Copy) pub struct State {
+    playing: bool = false
+    pos: u64 = 0u64
+    sink: u8 = 0u8
+    mixed: bool = false
+}
+
+fn wave_height(i: u64, pos: u64) -> f32 {
+    let phase = (i * 7u64 + 3u64).to_f32() * 0.45f32 + pos.to_f32() * 0.13f32
+    let s = 0.5f32 + 0.5f32 * std.f32.sin(phase)
+    8.0f32 + s * 28.0f32
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(22.0), bg: .Some(ui.Color.from_rgb(0x121524u32, 1.0)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO) })
+    let bar_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(98u8, 178u8, 255u8, 1.0)), radius: 2.0 })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1E233Au32, 1.0)), pad: ui.Insets.all(16.0), radius: 14.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    let sink_name = if s.sink == 0u8 { "default" } else { "hdmi" }
+    let secs = s.pos / 10u64
+    let tenth = s.pos % 10u64
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Sound", title)
+        v.text("sinks", "sinks: 2 · selected: ${sink_name}", sub)
+        v.col("player", ui.Box { style: card, w: .Fill, gap: 10.0 }) { mut v =>
+            v.text("track", "ambient-loop.wav · 44.1 kHz · stereo · s16le", mono)
+            v.row("wave", ui.Box { gap: 3.0, h: .Fixed { pt: 44.0 }, align: .End }) { mut v =>
+                for i in 0..32u64 {
+                    let h = wave_height(i, s.pos)
+                    v.rect("w-${i}", ui.Box { style: bar_st, w: .Fixed { pt: 6.0 }, h: .Fixed { pt: h } })
+                }
+            }
+            v.text("time", "${secs}.${tenth}s / 10.0s", sub)
+            ui.kit.progress_bar(mut v, "bar", s.pos.to_f32() / 100.0f32, 0.0, .Dark)
+            v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.button(mut v, "play", if s.playing { "Pause" } else { "Play" }, primary, .Dark, Msg.Toggle)
+                ui.kit.button(mut v, "sink", "Switch sink", secondary, .Dark, Msg.Sink)
+                ui.kit.button(mut v, "mix", "Mix WAV", secondary, .Dark, Msg.Mix)
+            }
+            if s.mixed { v.text("mixed", "mix: wrote mix.wav (simulated)", sub) }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Toggle => {
+            s.playing = !s.playing
+            if s.playing {
+                if s.pos >= 100u64 { s.pos = 0u64 }
+                cmds.after(std.time.millis(100), Msg.Tick)
+            }
+        }
+        Msg.Tick => {
+            if s.playing {
+                s.pos += 2u64
+                if s.pos >= 100u64 { s.pos = 100u64; s.playing = false } else { cmds.after(std.time.millis(100), Msg.Tick) }
+            }
+        }
+        Msg.Sink => s.sink = (s.sink + 1u8) % 2u8
+        Msg.Mix => s.mixed = true
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Sound", 720.0, 440.0, State {}, draw, on)
+    }
+}

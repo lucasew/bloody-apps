@@ -1,0 +1,44 @@
+// Welcome: start screen with recent folders; picking one shows the selected path.
+// Port of lewkit's examples/app/welcome to a native pkg/ui app.
+namespace examples_welcome
+
+const DIRS: [str; 4] = ["Documents", "Projects", "Pictures", "Music"]
+
+@derive(Copy, Eq, Show) pub enum Msg { Pick(u8), Back }
+
+@derive(Copy) pub struct State { picked: i8 = -1i8 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(28.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA8AAC0u32, 1.0)) })
+    let btn = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 12.0 }
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 12.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+        v.text("title", "Welcome", title)
+        if s.picked < 0i8 {
+            v.text("sub", "Pick a folder from your recent projects to get started.", sub)
+            for i in 0..4u8 {
+                ui.kit.button(mut v, "dir-${i}", "/home/lew/${DIRS[i]}", btn, .Dark, Msg.Pick(i))
+            }
+        } else {
+            let ix = s.picked.to_u64()
+            v.text("sub", "Picked folder", sub)
+            v.text("path", "/home/lew/${DIRS[ix]}", v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_MONO) }))
+            ui.kit.button(mut v, "back", "Choose another", primary, .Dark, Msg.Back)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Pick(i) => s.picked = i.to_i8()
+        Msg.Back => s.picked = -1i8
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Welcome", 880.0, 720.0, State {}, draw, on)
+    }
+}

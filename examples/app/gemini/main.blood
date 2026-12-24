@@ -1,0 +1,98 @@
+// Gemini: a small gemtext browser over built-in capsules with links and navigation.
+// Port of lewkit's examples/app/gemini to a native pkg/ui app.
+namespace examples_gemini
+
+@derive(Copy, Eq, Show) pub enum Msg { Go(u8), Back }
+
+@derive(Copy) pub struct State { page: u8 = 0u8, prev: i8 = -1i8 }
+
+const PATHS: [str; 6] = ["gemini://home/", "gemini://home/spec", "gemini://home/animations", "gemini://home/poetry", "gemini://home/search", "gemini://home/redirect"]
+
+fn body_title(page: u8) -> str {
+    match page {
+        0u8 => "Geminispace Observatory"
+        1u8 => "Protocol & Gemtext Specification"
+        2u8 => "Flutter-Style Animation Showcase"
+        3u8 => "Starlight & Small-Web Haiku"
+        4u8 => "Search the Observatory Index"
+        _ => "Redirect Hop Demo"
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(20.0), bg: .Some(ui.Color.from_rgb(0x0E111Cu32, 1.0)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.from_rgb(0xECF0FCu32, 1.0)) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x949EBEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(ui.Color.from_rgb(0x94B4FFu32, 1.0)) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x161B2Cu32, 1.0)), pad: ui.Insets.all(16.0), radius: 14.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 8.0 }
+    let link = ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.row("bar", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            if s.prev >= 0i8 {
+                ui.kit.button(mut v, "back", "← Back", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 8.0 }, .Dark, Msg.Back)
+            }
+            v.text("addr", PATHS[s.page.to_u64()], mono)
+        }
+        v.text("status", "20 text/gemini · built-in capsule", sub)
+        v.scroll("doc", ui.Box { style: card, w: .Fill, gap: 10.0 }) { mut v =>
+            v.text("h1", "# ${body_title(s.page)}", title)
+            if s.page == 0u8 {
+                v.text("p1", "A lightweight, privacy-first hypertext browser with smooth navigation.", sub)
+                v.text("h2", "## Built-in Capsules", title)
+                ui.kit.button(mut v, "l-spec", "=> Protocol & Gemtext Specification", link, .Dark, Msg.Go(1u8))
+                ui.kit.button(mut v, "l-anim", "=> Flutter-Style Animation Showcase", link, .Dark, Msg.Go(2u8))
+                ui.kit.button(mut v, "l-search", "=> Search the Observatory Index", link, .Dark, Msg.Go(4u8))
+                ui.kit.button(mut v, "l-verse", "=> Starlight & Small-Web Haiku", link, .Dark, Msg.Go(3u8))
+                ui.kit.button(mut v, "l-redir", "=> Redirect Hop Demo (Status 31)", link, .Dark, Msg.Go(5u8))
+                v.text("quote", "> Per aspera ad astra — small protocols leave room for craft.", sub)
+            } else if s.page == 1u8 {
+                v.text("p1", "A client sends one CRLF-terminated URL over TLS; the server replies with a status, meta string, and optional body.", sub)
+                v.text("h2", "## Status codes", title)
+                v.text("l1", "10..19 input · 20..29 success · 30..39 redirect", sub)
+                v.text("l2", "40..49 temporary failure · 50..59 permanent failure", sub)
+                v.text("h2", "## Gemtext lines", title)
+                v.text("l3", "# heading · => link · * bullet · > quote · ``` preformatted", sub)
+                ui.kit.button(mut v, "home", "=> Back to Observatory Home", link, .Dark, Msg.Go(0u8))
+            } else if s.page == 2u8 {
+                v.text("p1", "Pages slide in while fading; lists spring under the finger.", sub)
+                v.text("h2", "## Motion primitives", title)
+                v.text("l1", "* Curves: EaseOutCubic, FastOutSlowIn, EaseOutBack", sub)
+                v.text("l2", "* Tween, Spring, Opacity, Slide, ColumnView", sub)
+                v.text("quote", "> Every motion is declarative and retargetable.", sub)
+                ui.kit.button(mut v, "home", "=> Back to Observatory Home", link, .Dark, Msg.Go(0u8))
+            } else if s.page == 3u8 {
+                v.text("p1", "One socket opens,", mono)
+                v.text("p2", "TLS handshake in the dark,", mono)
+                v.text("p3", "Plain text blooms in light.", mono)
+                v.text("p4", "No scripts on the wire,", mono)
+                v.text("p5", "Just headings, links, and stillness.", mono)
+                ui.kit.button(mut v, "home", "=> Back to Observatory Home", link, .Dark, Msg.Go(0u8))
+            } else if s.page == 4u8 {
+                v.text("prompt", "10 Enter a search keyword (e.g. spring, gemini, haiku, status):", mono)
+                v.text("result", "20 Search rendered locally: 3 matching capsule notes.", sub)
+                ui.kit.button(mut v, "l-spec", "=> Protocol & Gemtext Specification", link, .Dark, Msg.Go(1u8))
+                ui.kit.button(mut v, "l-anim", "=> Flutter-Style Animation Showcase", link, .Dark, Msg.Go(2u8))
+                ui.kit.button(mut v, "home", "=> Back to Observatory Home", link, .Dark, Msg.Go(0u8))
+            } else {
+                v.text("redirect", "31 gemini://home/animations", mono)
+                v.text("p1", "The redirect target follows automatically.", sub)
+                ui.kit.button(mut v, "l-anim", "=> Open Animation Showcase", primary, .Dark, Msg.Go(2u8))
+                ui.kit.button(mut v, "home", "=> Back to Observatory Home", link, .Dark, Msg.Go(0u8))
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Go(p) => { s.prev = s.page.to_i8(); s.page = p }
+        Msg.Back => { if s.prev >= 0i8 { s.page = s.prev.to_u8(); s.prev = -1i8 } }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Gemini", 960.0, 700.0, State {}, draw, on)
+    }
+}

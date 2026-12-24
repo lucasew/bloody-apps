@@ -1,0 +1,108 @@
+// Music: browse a tiny album shelf, open an album, and play a simulated track.
+// Port of lewkit's examples/app/music to a native pkg/ui app.
+namespace examples_music
+
+const ALBUM_NAMES: [str; 4] = ["Neon Skyline", "Glass Harbor", "Night Transit", "Solar Bloom"]
+const ARTISTS: [str; 4] = ["The Midnight Wire", "Aya Sato", "Low Orbit", "Field Notes"]
+const TRACK_NAMES: [str; 4] = ["First Light", "Afterimage", "Slow Motion", "Last Train"]
+
+@derive(Copy, Eq, Show) pub enum Msg { Album(u8), Track(u8), Back, Toggle, Tick }
+
+@derive(Copy) pub struct State {
+    screen: u8 = 0u8
+    album: u8 = 0u8
+    track: u8 = 0u8
+    playing: bool = false
+    pos: u64 = 0u64
+}
+
+fn cover_color(album: u8) -> ui.Color {
+    match album % 4u8 {
+        0u8 => ui.Color.srgb(86u8, 102u8, 232u8, 1.0)
+        1u8 => ui.Color.srgb(58u8, 178u8, 164u8, 1.0)
+        2u8 => ui.Color.srgb(226u8, 118u8, 58u8, 1.0)
+        _ => ui.Color.srgb(180u8, 82u8, 206u8, 1.0)
+    }
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(22.0), bg: .Some(ui.Color.from_rgb(0x10122Eu32, 1.0)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA8AECEu32, 1.0)) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C2046u32, 1.0)), pad: ui.Insets.all(14.0), radius: 14.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 10.0 }
+    let link = ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", if s.screen == 0u8 { "Music" } else if s.screen == 1u8 { ALBUM_NAMES[s.album.to_u64()] } else { "Now Playing" }, title)
+        if s.screen == 0u8 {
+            v.text("sub", "Library · 4 albums · drop a folder to add more", sub)
+            v.grid("shelf", ui.Box { gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)]) { mut v =>
+                for i in 0..4u8 {
+                    v.col("album-${i}", ui.Box { style: card, gap: 8.0 }) { mut v =>
+                        v.rect("cover", ui.Box { style: v.style(ui.Style { bg: .Some(cover_color(i)), radius: 10.0 }), w: .Fill, h: .Fixed { pt: 86.0 } })
+                        v.text("name", ALBUM_NAMES[i.to_u64()], ui.StyleId.none())
+                        v.text("artist", ARTISTS[i.to_u64()], sub)
+                        ui.kit.button(mut v, "open", "Open album", secondary, .Dark, Msg.Album(i))
+                    }
+                }
+            }
+        } else if s.screen == 1u8 {
+            v.row("album-head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.rect("cover", ui.Box { style: v.style(ui.Style { bg: .Some(cover_color(s.album)), radius: 12.0 }), w: .Fixed { pt: 112.0 }, h: .Fixed { pt: 112.0 } })
+                v.col("meta", ui.Box { gap: 4.0 }) { mut v =>
+                    v.text("artist", ARTISTS[s.album.to_u64()], sub)
+                    v.text("tracks", "4 tracks", sub)
+                    ui.kit.button(mut v, "back", "← Browse", link, .Dark, Msg.Back)
+                }
+            }
+            v.col("tracks", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+                for i in 0..4u8 {
+                    ui.kit.button(mut v, "track-${i}", "${TRACK_NAMES[i.to_u64()]} · 3:${10u64 + i.to_u64() * 7u64}", secondary, .Dark, Msg.Track(i))
+                }
+            }
+        } else {
+            let ix = s.track.to_u64()
+            let secs = s.pos * 3u64 / 100u64
+            let frac = s.pos % 33u64
+            v.row("now", ui.Box { gap: 18.0, align: .Center }) { mut v =>
+                v.rect("cover", ui.Box { style: v.style(ui.Style { bg: .Some(cover_color(s.album)), radius: 16.0 }), w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 180.0 } })
+                v.col("info", ui.Box { gap: 8.0 }) { mut v =>
+                    v.text("track", TRACK_NAMES[ix], title)
+                    v.text("artist", "${ARTISTS[s.album.to_u64()]} · ${ALBUM_NAMES[s.album.to_u64()]}", sub)
+                    ui.kit.progress_bar(mut v, "progress", s.pos.to_f32() / 100.0f32, 0.0, .Dark)
+                    v.text("time", "0:${secs} / 3:${10u64 + ix * 7u64}", sub)
+                    v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        ui.kit.button(mut v, "back", "← Album", secondary, .Dark, Msg.Back)
+                        ui.kit.button(mut v, "play", if s.playing { "Pause" } else { "Play" }, primary, .Dark, Msg.Toggle)
+                    }
+                }
+            }
+            let _ = frac
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Album(i) => { s.album = i; s.screen = 1u8; s.playing = false }
+        Msg.Track(i) => { s.track = i; s.screen = 2u8; s.playing = true; s.pos = 0u64; cmds.after(std.time.millis(100), Msg.Tick) }
+        Msg.Back => { s.playing = false; s.pos = 0u64; s.screen = if s.screen == 2u8 { 1u8 } else { 0u8 } }
+        Msg.Toggle => {
+            s.playing = !s.playing
+            if s.playing { if s.pos >= 100u64 { s.pos = 0u64 }; cmds.after(std.time.millis(100), Msg.Tick) }
+        }
+        Msg.Tick => {
+            if s.playing && s.screen == 2u8 {
+                s.pos += 1u64
+                if s.pos >= 100u64 { s.pos = 100u64; s.playing = false } else { cmds.after(std.time.millis(100), Msg.Tick) }
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Music", 900.0, 700.0, State {}, draw, on)
+    }
+}

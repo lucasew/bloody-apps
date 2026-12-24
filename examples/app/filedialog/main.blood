@@ -1,0 +1,56 @@
+// Files: a compact file dialog demo that shows picked entries, folders, and a saved note.
+// Port of lewkit's examples/app/filedialog to a native pkg/ui app.
+namespace examples_filedialog
+
+@derive(Copy, Eq, Show) pub enum Msg { OpenFiles, ChooseFolder, Save, Back }
+
+@derive(Copy) pub struct State { view: u8 = 0u8 }
+
+const FILES: [str; 4] = ["notes.txt  ·  2 KB", "photo.jpg  ·  248 KB", "song.mp3  ·  4.2 MB", "page.html  ·  1 KB"]
+const FOLDERS: [str; 4] = ["Documents/", "Downloads/", "Pictures/", "Music/"]
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO) })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 10.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 10.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Files", title)
+        if s.view == 0u8 {
+            v.text("hint", "Pick a file or folder using the system-style dialog.", sub)
+            ui.kit.button(mut v, "files", "Open files", primary, .Dark, Msg.OpenFiles)
+            ui.kit.button(mut v, "folder", "Choose folder", secondary, .Dark, Msg.ChooseFolder)
+            v.text("filename", "notes.txt", mono)
+            ui.kit.button(mut v, "save", "Save", secondary, .Dark, Msg.Save)
+        } else if s.view == 1u8 {
+            v.text("hint", "picked: notes.txt (1 of 4)", sub)
+            for i in 0..4u64 { v.text("file-${i}", FILES[i], mono) }
+            ui.kit.button(mut v, "back", "Back", secondary, .Dark, Msg.Back)
+        } else if s.view == 2u8 {
+            v.text("hint", "Choose a folder", sub)
+            for i in 0..4u64 { v.text("folder-${i}", FOLDERS[i], mono) }
+            ui.kit.button(mut v, "back", "Back", secondary, .Dark, Msg.Back)
+        } else {
+            v.text("hint", "saved notes.txt", sub)
+            v.text("note", "Saved note: hello from the file dialog demo.", mono)
+            ui.kit.button(mut v, "back", "Back", secondary, .Dark, Msg.Back)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.OpenFiles => s.view = 1u8
+        Msg.ChooseFolder => s.view = 2u8
+        Msg.Save => s.view = 3u8
+        Msg.Back => s.view = 0u8
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Files", 520.0, 520.0, State {}, draw, on)
+    }
+}

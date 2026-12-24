@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "package_id": "br.tec.lew.examples.webview",
+  "app_name": "Webview",
+  "version_name": "0.1.0",
+  "version_code": 1,
+  "go_main": ".",
+  "generator": "bloody-apps examples"
+}

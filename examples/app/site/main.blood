@@ -1,0 +1,38 @@
+// Site: a tiny two-page static site (index.html -> about.html).
+// Port of lewkit's examples/app/site to a native pkg/ui app.
+namespace examples_site
+
+@derive(Copy, Eq, Show) pub enum Msg { About, Home }
+
+@derive(Copy) pub struct State { page: u8 = 0u8 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(28.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD) })
+    let body = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+    let link = ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        if s.page == 0u8 {
+            v.text("h", "site", title)
+            v.text("p", "A small static website served from memory.", body)
+            ui.kit.button(mut v, "about", "About →", link, .Dark, Msg.About)
+        } else {
+            v.text("h", "about", title)
+            v.text("p", "This is the about page, linked from index.html.", body)
+            ui.kit.button(mut v, "home", "← Home", link, .Dark, Msg.Home)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.About => s.page = 1u8
+        Msg.Home => s.page = 0u8
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Site", 640.0, 420.0, State {}, draw, on)
+    }
+}

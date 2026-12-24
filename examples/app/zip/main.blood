@@ -1,0 +1,56 @@
+// Zip: a bundled site.zip extracts to the two-page static site.
+// Port of lewkit's examples/app/zip to a native pkg/ui app.
+namespace examples_zip
+
+@derive(Copy, Eq, Show) pub enum Msg { Extract, About, Home }
+
+@derive(Copy) pub struct State { extracted: bool = false, page: u8 = 0u8 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MONO) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x20243Au32, 1.0)), pad: ui.Insets.all(16.0), radius: 14.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    let link = ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Zip", title)
+        if !s.extracted {
+            v.text("sub", "site.zip · bundled static site", sub)
+            v.col("list", ui.Box { style: card, w: .Fill, gap: 6.0 }) { mut v =>
+                v.text("f1", "site/index.html", mono)
+                v.text("f2", "site/about.html", mono)
+            }
+            ui.kit.button(mut v, "extract", "Extract site.zip", primary, .Dark, Msg.Extract)
+        } else if s.page == 0u8 {
+            v.text("sub", "extracted · /index.html", sub)
+            v.col("page", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+                v.text("h", "site", title)
+                v.text("p", "Served from the extracted archive.", sub)
+                ui.kit.button(mut v, "about", "About →", link, .Dark, Msg.About)
+            }
+        } else {
+            v.text("sub", "extracted · /about.html", sub)
+            v.col("page", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+                v.text("h", "about", title)
+                v.text("p", "The about page lives inside site.zip too.", sub)
+                ui.kit.button(mut v, "home", "← Home", link, .Dark, Msg.Home)
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Extract => s.extracted = true
+        Msg.About => s.page = 1u8
+        Msg.Home => s.page = 0u8
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Zip", 640.0, 460.0, State {}, draw, on)
+    }
+}

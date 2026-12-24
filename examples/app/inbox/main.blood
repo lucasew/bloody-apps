@@ -1,0 +1,52 @@
+// Inbox: shows URL and file opens and keeps a short inbox history.
+// Port of lewkit's examples/app/inbox to a native pkg/ui app.
+namespace examples_inbox
+
+@derive(Copy, Eq, Show) pub enum Msg { OpenUrl, OpenFile, Clear }
+
+@derive(Copy) pub struct State { urls: u64 = 0u64, files: u64 = 0u64, last: u8 = 0u8 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(22.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1F2337u32, 1.0)), pad: ui.Insets.all(14.0), radius: 12.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Inbox", title)
+        v.text("scheme", "scheme: eletrocromo-inbox", mono)
+        v.text("dirs", "inbox dirs: data/inbox · cache · config", sub)
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "url", "Open URL", primary, .Dark, Msg.OpenUrl)
+            ui.kit.button(mut v, "file", "Open file", secondary, .Dark, Msg.OpenFile)
+            ui.kit.button(mut v, "clear", "Clear", secondary, .Dark, Msg.Clear)
+        }
+        v.col("events", ui.Box { style: card, w: .Fill, gap: 6.0 }) { mut v =>
+            if s.urls == 0u64 && s.files == 0u64 {
+                v.text("empty", "No opens received yet.", sub)
+            }
+            let shown = std.num.min<u64>(s.urls, 3u64)
+            for i in 0..shown { v.text("url-${i}", "url   ·  eletrocromo-inbox://from-webview  ·  ${s.urls} total", mono) }
+            let fshown = std.num.min<u64>(s.files, 3u64)
+            for i in 0..fshown { v.text("file-${i}", "files ·  note-${i}.md  ·  ${s.files} total", mono) }
+            if s.last == 1u8 { v.text("last", "last: URL event added", sub) }
+            if s.last == 2u8 { v.text("last", "last: file event added", sub) }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.OpenUrl => { s.urls += 1u64; s.last = 1u8 }
+        Msg.OpenFile => { s.files += 1u64; s.last = 2u8 }
+        Msg.Clear => { s.urls = 0u64; s.files = 0u64; s.last = 0u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Inbox", 700.0, 520.0, State {}, draw, on)
+    }
+}

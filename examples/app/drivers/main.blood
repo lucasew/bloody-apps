@@ -1,0 +1,72 @@
+// Drivers: doctor list and per-driver operations (brightness, volume, clipboard, window).
+// Port of lewkit's examples/app/drivers to a native pkg/ui app.
+namespace examples_drivers
+
+const NAMES: [str; 6] = ["brightness", "volume", "clipboard", "window", "tray", "webview"]
+
+@derive(Copy, Eq, Show) pub enum Msg { Select(u8), Up, Down, Act }
+
+@derive(Copy) pub struct State {
+    selected: u8 = 0u8
+    level: u64 = 50u64
+    notice: u8 = 0u8
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1D2338u32, 1.0)), pad: ui.Insets.all(14.0), radius: 12.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.text("title", "Drivers", title)
+        v.col("doctor", ui.Box { gap: 4.0 }) { mut v =>
+            for i in 0..6u64 {
+                let mark = if i == s.selected.to_u64() { "● selected" } else { "○ available" }
+                v.text("drv-${i}", "${NAMES[i]}  ·  ${mark}", mono)
+            }
+        }
+        v.row("tabs", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..6u8 {
+                ui.kit.button(mut v, "sel-${i}", NAMES[i.to_u64()], if i == s.selected { primary } else { secondary }, .Dark, Msg.Select(i))
+            }
+        }
+        v.col("panel", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+            let ix = s.selected.to_u64()
+            v.text("name", "${NAMES[ix]}", title)
+            if s.selected == 0u8 || s.selected == 1u8 {
+                v.text("level", "level: ${s.level}%", sub)
+                v.row("ops", ui.Box { gap: 8.0 }) { mut v =>
+                    ui.kit.button(mut v, "up", "Increase", primary, .Dark, Msg.Up)
+                    ui.kit.button(mut v, "down", "Decrease", secondary, .Dark, Msg.Down)
+                }
+            } else if s.selected == 2u8 {
+                v.text("clip", "text: Bloody Apps", sub)
+            } else if s.selected == 3u8 {
+                v.text("win", "open a native window using the shared triangle model", sub)
+            } else {
+                v.text("drv", "driver probe ready", sub)
+            }
+            ui.kit.button(mut v, "act", "Run operation", primary, .Dark, Msg.Act)
+            if s.notice == 1u8 { v.text("notice", "notice: done", sub) }
+            if s.notice == 2u8 { v.text("notice", "notice: using default driver", sub) }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Select(i) => { s.selected = i; s.notice = 0u8; s.level = 50u64 }
+        Msg.Up => { s.level = std.num.min<u64>(100u64, s.level + 5u64); s.notice = 1u8 }
+        Msg.Down => { s.level = if s.level >= 5u64 { s.level - 5u64 } else { 0u64 }; s.notice = 1u8 }
+        Msg.Act => s.notice = if s.selected == 3u8 { 1u8 } else { 2u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Drivers", 760.0, 560.0, State {}, draw, on)
+    }
+}

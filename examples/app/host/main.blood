@@ -1,0 +1,52 @@
+// Host: reads host-driver status rows and performs brightness/clipboard actions.
+// Port of lewkit's examples/app/host to a native pkg/ui dashboard.
+namespace examples_host
+
+@derive(Copy, Eq, Show) pub enum Msg { Up, Down, Copy }
+
+@derive(Copy) pub struct State { brightness: u64 = 60u64, copied: bool = false }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(22.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let mono = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1E2236u32, 1.0)), pad: ui.Insets.all(14.0), radius: 12.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Host", title)
+        v.col("rows", ui.Box { style: card, w: .Fill, gap: 5.0 }) { mut v =>
+            v.text("battery", "battery      discharging 82%", mono)
+            v.text("brightness", "brightness   Internal  ${s.brightness}%", mono)
+            v.text("volume", "volume       45%", mono)
+            v.text("mute", "mute         on", mono)
+            v.text("sink", "sink         default", mono)
+            v.text("screen", "screen       on", mono)
+            v.text("night", "night        auto", mono)
+            v.text("dirs", "dirs         data / cache / config", mono)
+        }
+        v.row("bright", ui.Box { gap: 8.0 }) { mut v =>
+            ui.kit.button(mut v, "up", "Brightness up", primary, .Dark, Msg.Up)
+            ui.kit.button(mut v, "down", "Brightness down", secondary, .Dark, Msg.Down)
+        }
+        v.row("copy", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.button(mut v, "clip", "Copy sample text", secondary, .Dark, Msg.Copy)
+            if s.copied { v.text("copied", "copied: Bloody Apps", sub) }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Up => { if s.brightness < 100u64 { s.brightness += 5u64 } }
+        Msg.Down => { if s.brightness >= 5u64 { s.brightness -= 5u64 } }
+        Msg.Copy => s.copied = true
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Host", 680.0, 560.0, State {}, draw, on)
+    }
+}

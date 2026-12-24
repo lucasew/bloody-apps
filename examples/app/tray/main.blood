@@ -1,0 +1,48 @@
+// Tray: a status menu with Ping, nested About, and Quit.
+// Port of lewkit's examples/app/tray to a native pkg/ui app.
+namespace examples_tray
+
+@derive(Copy, Eq, Show) pub enum Msg { Ping, About, Quit }
+
+@derive(Copy) pub struct State { notice: u8 = 0u8 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0), bg: .Some(ui.Color.from_rgb(0x12131Au32, 1.0)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA0A4BCu32, 1.0)) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22263Au32, 1.0)), pad: ui.Insets.all(16.0), radius: 16.0 })
+    let icon = v.style(ui.Style { bg: .Some(ui.Color.srgb(32u8, 160u8, 96u8, 1.0)), radius: 8.0 })
+    let item = ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0 }
+    let danger = ui.kit.ButtonStyle { kind: .Danger, size: .Md, radius: 8.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        v.text("title", "Tray", title)
+        v.col("menu", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                v.rect("icon", ui.Box { style: icon, w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 } })
+                v.col("name", ui.Box { gap: 0.0 }) { mut v =>
+                    v.text("app", "Bloody Apps", title)
+                    v.text("tip", "tray status item", sub)
+                }
+            }
+            ui.kit.button(mut v, "ping", "Ping", item, .Dark, Msg.Ping)
+            ui.kit.button(mut v, "about", "More › About", item, .Dark, Msg.About)
+            ui.kit.button(mut v, "quit", "Quit", danger, .Dark, Msg.Quit)
+        }
+        if s.notice == 1u8 { v.text("notice", "notice: tray ping", sub) }
+        if s.notice == 2u8 { v.text("notice", "notice: tray about", sub) }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Ping => s.notice = 1u8
+        Msg.About => s.notice = 2u8
+        Msg.Quit => cmds.quit()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Tray", 420.0, 420.0, State {}, draw, on)
+    }
+}

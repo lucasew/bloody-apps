@@ -1,0 +1,37 @@
+// Webview: an embedded page runs an interactive counter inside the native app.
+// Port of lewkit's examples/app/webview to a native pkg/ui page.
+namespace examples_webview
+
+@derive(Copy, Eq, Show) pub enum Msg { Inc, Reset }
+
+@derive(Copy) pub struct State { count: u64 = 0u64 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let big = v.style(ui.Style { font: ui.Font.sized(56.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let btn = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0, align: .Center }) { mut v =>
+        v.text("title", "Webview", title)
+        v.text("sub", "in-process page rendered by the native shell", sub)
+        v.text("count", "${s.count}", big)
+        v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+            ui.kit.button(mut v, "inc", "Count +1", btn, .Dark, Msg.Inc)
+            ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0 }, .Dark, Msg.Reset)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Inc => s.count += 1u64
+        Msg.Reset => s.count = 0u64
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Webview", 640.0, 480.0, State {}, draw, on)
+    }
+}

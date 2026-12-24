@@ -1,0 +1,43 @@
+// Astro: a static page whose island becomes interactive after hydration.
+// Port of lewkit's examples/app/astro to a native pkg/ui app.
+namespace examples_astro
+
+@derive(Copy, Eq, Show) pub enum Msg { Hydrate, Inc }
+
+@derive(Copy) pub struct State { hydrated: bool = false, count: u64 = 0u64 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(28.0), bg: .Some(ui.Color.from_rgb(0x10141Fu32, 1.0)) })
+    let title = v.style(ui.Style { font: ui.Font.sized(26.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1E2438u32, 1.0)), pad: ui.Insets.all(18.0), radius: 14.0 })
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    let secondary = ui.kit.ButtonStyle { kind: .Secondary, size: .Lg, radius: 10.0 }
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+        v.text("title", "Astro", title)
+        v.text("sub", "Static shell with a hydrating client island.", sub)
+        v.col("island", ui.Box { style: card, w: .Fill, gap: 10.0 }) { mut v =>
+            v.text("state", if s.hydrated { "island: hydrated" } else { "island: static HTML" }, sub)
+            if s.hydrated {
+                v.text("count", "Counter: ${s.count}", title)
+                ui.kit.button(mut v, "inc", "Increment", primary, .Dark, Msg.Inc)
+            } else {
+                ui.kit.button(mut v, "hydrate", "Hydrate island", primary, .Dark, Msg.Hydrate)
+            }
+        }
+        v.text("foot", "Zero-JS content until the island loads.", sub)
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Hydrate => s.hydrated = true
+        Msg.Inc => s.count += 1u64
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Astro", 680.0, 440.0, State {}, draw, on)
+    }
+}

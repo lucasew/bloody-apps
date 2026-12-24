@@ -1,0 +1,51 @@
+// Spa: a single-page app with client-side routes and local state.
+// Port of lewkit's examples/app/spa to a native pkg/ui app.
+namespace examples_spa
+
+@derive(Copy, Eq, Show) pub enum Msg { Route(u8), Inc }
+
+@derive(Copy) pub struct State { route: u8 = 0u8, clicks: u64 = 0u64 }
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    let sub = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xA4A8BEu32, 1.0)) })
+    let nav = ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0 }
+    let primary = ui.kit.ButtonStyle { kind: .Primary, size: .Lg, radius: 10.0 }
+    let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x20243Au32, 1.0)), pad: ui.Insets.all(18.0), radius: 14.0 })
+    v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("title", "Spa", title)
+        v.row("nav", ui.Box { gap: 6.0 }) { mut v =>
+            ui.kit.button(mut v, "home", "Home", nav, .Dark, Msg.Route(0u8))
+            ui.kit.button(mut v, "about", "About", nav, .Dark, Msg.Route(1u8))
+            ui.kit.button(mut v, "contact", "Contact", nav, .Dark, Msg.Route(2u8))
+        }
+        v.col("page", ui.Box { style: card, w: .Fill, gap: 8.0 }) { mut v =>
+            if s.route == 0u8 {
+                v.text("h", "Home", title)
+                v.text("p", "This route swapped without a page reload.", sub)
+                v.text("c", "Local interactions: ${s.clicks}", sub)
+                ui.kit.button(mut v, "inc", "Click me", primary, .Dark, Msg.Inc)
+            } else if s.route == 1u8 {
+                v.text("h", "About", title)
+                v.text("p", "A tiny single-page app served from one shell.", sub)
+            } else {
+                v.text("h", "Contact", title)
+                v.text("p", "hello@example.test", sub)
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Route(r) => s.route = r
+        Msg.Inc => s.clicks += 1u64
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Spa", 720.0, 480.0, State {}, draw, on)
+    }
+}
