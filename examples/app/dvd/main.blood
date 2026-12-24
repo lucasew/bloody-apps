@@ -1,0 +1,152 @@
+// DVD: a bouncing DVD logo inside a light-framed usable box, changing color on wall hits.
+// Port of lewkit's examples/app/dvd to a native pkg/ui app.
+namespace examples_dvd
+
+const PACE_X: f32 = 0.37f32
+const PACE_Y: f32 = 0.18f32
+const LOGO_SHARE: f32 = 0.34f32
+const PLOT_W: f32 = 3.0f32
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State {
+    x: f32 = 0.0f32
+    y: f32 = 0.0f32
+    vx: f32 = PACE_X
+    vy: f32 = PACE_Y
+    ci: u8 = 0u8
+    white: bool = false
+}
+
+fn kick(n: u8) -> f32 {
+    match n % 6u8 {
+        0u8 => 0.21f32
+        1u8 => 0.29f32
+        2u8 => 0.34f32
+        3u8 => 0.16f32
+        4u8 => 0.41f32
+        _ => 0.25f32
+    }
+}
+
+fn ink_rgb(i: u8) -> (u8, u8, u8) {
+    match i % 6u8 {
+        0u8 => (226u8, 38u8, 48u8)
+        1u8 => (36u8, 96u8, 230u8)
+        2u8 => (36u8, 186u8, 78u8)
+        3u8 => (240u8, 196u8, 40u8)
+        4u8 => (196u8, 40u8, 186u8)
+        _ => (36u8, 196u8, 206u8)
+    }
+}
+
+fn advance(s: State, dt: f32) -> State {
+    let x = s.x + s.vx * dt
+    let y = s.y + s.vy * dt
+    let hit_x = false
+    let hit_y = false
+    let vx = s.vx
+    let vy = s.vy
+    let i = 0u8
+    while i < 8u8 && (x < 0.0f32 || x > 1.0f32) {
+        let next = if x < 0.0f32 { -x } else { 2.0f32 - x }
+        x = next
+        vx = -vx
+        hit_x = true
+        i += 1u8
+    }
+    let j = 0u8
+    while j < 8u8 && (y < 0.0f32 || y > 1.0f32) {
+        let next = if y < 0.0f32 { -y } else { 2.0f32 - y }
+        y = next
+        vy = -vy
+        hit_y = true
+        j += 1u8
+    }
+    if x < 0.0f32 { x = 0.0f32 } else if x > 1.0f32 { x = 1.0f32 }
+    if y < 0.0f32 { y = 0.0f32 } else if y > 1.0f32 { y = 1.0f32 }
+    let ci = s.ci
+    let white = s.white
+    if hit_x || hit_y {
+        if hit_x && hit_y {
+            white = true
+        } else {
+            ci = (ci + 1u8) % 6u8
+            white = false
+        }
+        if hit_x { vx = (if vx < 0.0f32 { -1.0f32 } else { 1.0f32 }) * kick(ci + 3u8) }
+        if hit_y { vy = (if vy < 0.0f32 { -1.0f32 } else { 1.0f32 }) * kick(ci) }
+    }
+    State { x, y, vx, vy, ci, white }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let vw = v.width()
+        let vh = v.height()
+        let inner_w = if vw > PLOT_W * 2.0f32 { vw - PLOT_W * 2.0f32 } else { 1.0f32 }
+        let inner_h = if vh > PLOT_W * 2.0f32 { vh - PLOT_W * 2.0f32 } else { 1.0f32 }
+        let logo_w = std.f32.min(inner_w * LOGO_SHARE, inner_w)
+        let logo_h = std.f32.min(logo_w * 0.4f32, inner_h)
+        let span_x = if inner_w > logo_w { inner_w - logo_w } else { 0.0f32 }
+        let span_y = if inner_h > logo_h { inner_h - logo_h } else { 0.0f32 }
+        let (r, g, b) = ink_rgb(s.ci)
+        let inside = if s.white { (255u8, 255u8, 255u8) } else { (r, g, b) }
+        let outside_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1C1820u32, 1.0)) })
+        let plot_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xECECF0u32, 1.0)) })
+        let black_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0)) })
+        let logo_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(inside.0, inside.1, inside.2, 1.0)) })
+        let word_st = v.style(ui.Style { color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+        v.stack("root", ui.Box { style: outside_st, w: .Fill, h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.rect("plot", ui.Box { style: plot_st, w: .Fill, h: .Fill })
+            v.col("inside", ui.Box { style: black_st, w: .Fill, h: .Fill, pad: ui.Insets.all(PLOT_W) }) { mut v =>
+                v.spacer("top", .Fill, .Fixed { pt: s.y * span_y })
+                v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: logo_h } }) { mut v =>
+                    v.spacer("left", .Fixed { pt: s.x * span_x }, .Fill)
+                    v.stack("logo", ui.Box { style: logo_st, w: .Fixed { pt: logo_w }, h: .Fixed { pt: logo_h } }) { mut v =>
+                        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.text("word", "DVD", word_st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(960.0, 540.0, "DVD", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 960.0, 540.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let last = std.perf.now_ns()
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(16u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let dt = if now >= last { (now - last).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
+            let next = advance(st, dt)
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+            st = next
+            last = now
+        }
+        sh.close()
+        0u8
+    }
+}

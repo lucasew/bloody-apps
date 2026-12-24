@@ -1,0 +1,119 @@
+// Fractal: animates a Julia set whose parameter walks a circle once every 20 seconds.
+// Port of lewkit's examples/app/fractal to pkg/ui with a pure-Blood CPU raster upload.
+namespace examples_fractal
+
+const RW: u64 = 240u64
+const RH: u64 = 180u64
+const PIXELS: u64 = RW * RH * 4u64
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State {
+    image: ui.ImageId = ui.ImageId { raw: 0u32 }
+    turn: f32 = 0.0f32
+}
+
+fn wash_byte(v: f32) -> u8 {
+    let c = if v < 0.0f32 { 0.0f32 } else if v > 255.0f32 { 255.0f32 } else { v }
+    c.to_u8()
+}
+
+fn render(turn: f32, mut px: buf<u8>) {
+    let theta = turn * 2.0f32 * 3.14159265f32
+    let cx = -0.1f32 - std.f32.sin(theta) * 0.34f32
+    let cy = std.f32.sin(theta) * 0.34f32
+    let scale = 3.0f32 / RH.to_f32()
+    let half_w = RW.to_f32() * 0.5f32
+    let half_h = RH.to_f32() * 0.5f32
+    let y = 0u64
+    while y < RH {
+        let zy0 = (y.to_f32() + 0.5f32 - half_h) * scale
+        let x = 0u64
+        while x < RW {
+            let zx0 = (x.to_f32() + 0.5f32 - half_w) * scale
+            let zx = zx0
+            let zy = zy0
+            let count = 0u64
+            while count < 32u64 {
+                let mag2 = zx * zx + zy * zy
+                if !(mag2 < 4.0f32) { break }
+                let nx = zx * zx - zy * zy + cx
+                let ny = 2.0f32 * zx * zy + cy
+                zx = nx
+                zy = ny
+                count += 1u64
+            }
+            let off = (y * RW + x) * 4u64
+            if count < 32u64 {
+                let ang = count.to_f32() * 0.4f32
+                std.buf.set(mut px, off, wash_byte(std.f32.sin(ang) * 127.5f32 + 127.5f32))
+                std.buf.set(mut px, off + 1u64, wash_byte(std.f32.sin(ang + 2.0943951f32) * 127.5f32 + 127.5f32))
+                std.buf.set(mut px, off + 2u64, wash_byte(std.f32.sin(ang + 4.1887902f32) * 127.5f32 + 127.5f32))
+                std.buf.set(mut px, off + 3u64, 255u8)
+            } else {
+                std.buf.set(mut px, off, 0u8)
+                std.buf.set(mut px, off + 1u64, 0u8)
+                std.buf.set(mut px, off + 2u64, 0u8)
+                std.buf.set(mut px, off + 3u64, 255u8)
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let vw = v.width()
+        let vh = v.height()
+        let img_w = std.f32.min(vw, vh * 4.0f32 / 3.0f32)
+        let img_h = img_w * 0.75f32
+        let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0)) })
+        v.col("root", ui.Box { style: bg, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.image("frame", ui.Size { w: img_w, h: img_h }, s.image)
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(800.0, 600.0, "Fractal", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let px: buf<u8> = std.buf.filled<u8>(PIXELS, 0u8)
+        render(0.0f32, mut px)
+        let img = sh.upload_image(std.buf.view_of(px), RW, RH)
+        if img.is_none() { sh.close(); return 3u8 }
+        let st = State { image: img, turn: 0.0f32 }
+        let w = ui.Scene.open<Msg>(64u64, 800.0, 600.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        let start = std.perf.now_ns()
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(80u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let secs = if now >= start { (now - start).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
+            let turn = secs * 0.05f32
+            render(turn, mut px)
+            let next_img = sh.replace_image(st.image, std.buf.view_of(px), RW, RH)
+            if next_img.is_none() { break }
+            let next = State { image: next_img, turn }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        }
+        sh.close()
+        0u8
+    }
+}

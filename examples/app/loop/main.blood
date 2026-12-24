@@ -1,0 +1,58 @@
+// Loop: advances five steps on one bar, one every 200 ms.
+// Port of lewkit's examples/app/loop to a native pkg/ui app.
+namespace examples_loop
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State { step: u64 = 0u64, done: bool = false }
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let root = v.style(ui.Style { pad: ui.Insets.all(24.0) })
+        let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+        let progress = if s.done { 1.0f32 } else { s.step.to_f32() / 5.0f32 }
+        v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.text("title", "Loop", title)
+            v.text("status", if s.done { "loop-demo complete" } else { "step ${s.step}/5" }, ui.StyleId.none())
+            ui.kit.progress_bar(mut v, "bar", progress, 0.0, .Dark)
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(520.0, 240.0, "Loop", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 520.0, 240.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        let start = std.perf.now_ns()
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(33u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let elapsed = if now >= start { (now - start) / 1_000_000u64 } else { 0u64 }
+            let raw = elapsed / 200u64
+            let done = raw >= 5u64
+            let step = if done { 5u64 } else { raw }
+            let next = State { step, done }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        }
+        sh.close()
+        0u8
+    }
+}

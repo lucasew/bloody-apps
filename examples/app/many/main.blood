@@ -1,0 +1,68 @@
+// Many: maps 256 items, 20 ms each, and shows the completed grid and overall progress.
+// Port of lewkit's examples/app/many to a native pkg/ui app.
+namespace examples_many
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State { done: u64 = 0u64 }
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let root = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+        let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+        let cell_done = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3CB371u32, 1.0)), radius: 2.0 })
+        let cell_wait = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x363846u32, 1.0)), radius: 2.0 })
+        v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.text("title", "Many", title)
+            v.text("status", "mapped ${s.done}/256 · cpu pool", ui.StyleId.none())
+            ui.kit.progress_bar(mut v, "bar", s.done.to_f32() / 256.0f32, 0.0, .Dark)
+            v.col("grid", ui.Box { gap: 3.0 }) { mut v =>
+                for row in 0..16u64 {
+                    v.row("r-${row}", ui.Box { gap: 3.0 }) { mut v =>
+                        for col in 0..16u64 {
+                            let ix = row * 16u64 + col
+                            let st = if ix < s.done { cell_done } else { cell_wait }
+                            v.rect("c-${ix}", ui.Box { style: st, w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(360.0, 380.0, "Many", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 360.0, 380.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        let start = std.perf.now_ns()
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(33u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let elapsed = if now >= start { (now - start) / 1_000_000u64 } else { 0u64 }
+            let done = std.num.min<u64>(elapsed / 20u64, 256u64)
+            let next = State { done }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        }
+        sh.close()
+        0u8
+    }
+}

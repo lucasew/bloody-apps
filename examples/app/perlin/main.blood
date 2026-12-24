@@ -1,0 +1,125 @@
+// Perlin: animates fBm Perlin noise, updating at 0.4 time units per second.
+// Port of lewkit's examples/app/perlin to pkg/ui with a pure-Blood CPU raster upload.
+namespace examples_perlin
+
+const RW: u64 = 240u64
+const RH: u64 = 180u64
+const PIXELS: u64 = RW * RH * 4u64
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State {
+    image: ui.ImageId = ui.ImageId { raw: 0u32 }
+    time: f32 = 0.0f32
+}
+
+fn fade(t: f32) -> f32 { t * t * t * (t * (t * 6.0f32 - 15.0f32) + 10.0f32) }
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + t * (b - a) }
+
+fn hash2(x: i32, y: i32) -> i32 {
+    let n = std.i32.wrapping_mul(x, 374761393i32) ^ std.i32.wrapping_mul(y, 668265263i32)
+    let n = n ^ (n >> 13i32)
+    let n = std.i32.wrapping_mul(n, 1274126177i32)
+    n ^ (n >> 16i32)
+}
+
+fn grad(h: i32, dx: f32, dy: f32) -> f32 {
+    let gx = if (h & 1i32) == 0i32 { -1.0f32 } else { 1.0f32 }
+    let gy = if (h & 2i32) == 0i32 { -1.0f32 } else { 1.0f32 }
+    gx * dx + gy * dy
+}
+
+fn noise(u: f32, v: f32) -> f32 {
+    let ix = u.to_i32()
+    let iy = v.to_i32()
+    let fx = u - ix.to_f32()
+    let fy = v - iy.to_f32()
+    let uf = fade(fx)
+    let vf = fade(fy)
+    let n00 = grad(hash2(ix, iy), fx, fy)
+    let n10 = grad(hash2(ix + 1i32, iy), fx - 1.0f32, fy)
+    let n01 = grad(hash2(ix, iy + 1i32), fx, fy - 1.0f32)
+    let n11 = grad(hash2(ix + 1i32, iy + 1i32), fx - 1.0f32, fy - 1.0f32)
+    lerp(lerp(n00, n10, uf), lerp(n01, n11, uf), vf)
+}
+
+fn render(time: f32, mut px: buf<u8>) {
+    let rw = RW.to_f32()
+    let rh = RH.to_f32()
+    let y = 0u64
+    while y < RH {
+        let v0 = ((y.to_f32() + 0.5f32) / rh) * 8.0f32
+        let x = 0u64
+        while x < RW {
+            let u0 = ((x.to_f32() + 0.5f32) / rw) * 8.0f32 + time
+            let n = noise(u0, v0) + noise(u0 * 2.0f32, v0 * 2.0f32) * 0.5f32 + noise(u0 * 4.0f32, v0 * 4.0f32) * 0.25f32
+            let g = n * 72.0f32 + 127.5f32
+            let c = if g < 0.0f32 { 0.0f32 } else if g > 255.0f32 { 255.0f32 } else { g }
+            let b = c.to_u8()
+            let off = (y * RW + x) * 4u64
+            std.buf.set(mut px, off, b)
+            std.buf.set(mut px, off + 1u64, b)
+            std.buf.set(mut px, off + 2u64, b)
+            std.buf.set(mut px, off + 3u64, 255u8)
+            x += 1u64
+        }
+        y += 1u64
+    }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let vw = v.width()
+        let vh = v.height()
+        let img_w = std.f32.min(vw, vh * 4.0f32 / 3.0f32)
+        let img_h = img_w * 0.75f32
+        let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0)) })
+        v.col("root", ui.Box { style: bg, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.image("frame", ui.Size { w: img_w, h: img_h }, s.image)
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(800.0, 600.0, "Perlin", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let px: buf<u8> = std.buf.filled<u8>(PIXELS, 0u8)
+        render(0.0f32, mut px)
+        let img = sh.upload_image(std.buf.view_of(px), RW, RH)
+        if img.is_none() { sh.close(); return 3u8 }
+        let st = State { image: img, time: 0.0f32 }
+        let w = ui.Scene.open<Msg>(64u64, 800.0, 600.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        let start = std.perf.now_ns()
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(80u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let secs = if now >= start { (now - start).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
+            let time = secs * 0.4f32
+            render(time, mut px)
+            let next_img = sh.replace_image(st.image, std.buf.view_of(px), RW, RH)
+            if next_img.is_none() { break }
+            let next = State { image: next_img, time }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        }
+        sh.close()
+        0u8
+    }
+}

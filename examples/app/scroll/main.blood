@@ -1,0 +1,93 @@
+// Scroll: rounded translucent boxes loop downward inside a clipped panel.
+// Port of lewkit's examples/app/scroll to a native pkg/ui app. Space pauses.
+namespace examples_scroll
+
+const ITEM_H: f32 = 64.0f32
+const GAP: f32 = 12.0f32
+const PAD: f32 = 20.0f32
+const SPEED: f32 = 80.0f32
+const STRIDE: f32 = 76.0f32
+
+@derive(Eq, Show, Copy) pub enum Msg { Toggle, Quit }
+
+@derive(Copy) pub struct State {
+    offset: f32 = 0.0f32
+    paused: bool = false
+}
+
+fn bar_color(ix: u64) -> ui.Color {
+    match ix % 6u64 {
+        0u64 => ui.Color.srgb(220u8, 70u8, 90u8, 0.78),
+        1u64 => ui.Color.srgb(70u8, 180u8, 140u8, 0.78),
+        2u64 => ui.Color.srgb(70u8, 140u8, 220u8, 0.78),
+        3u64 => ui.Color.srgb(230u8, 180u8, 60u8, 0.78),
+        4u64 => ui.Color.srgb(180u8, 90u8, 210u8, 0.78),
+        _ => ui.Color.srgb(50u8, 200u8, 200u8, 0.78),
+    }
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let vh = v.height()
+        let inner_h = if vh > PAD * 2.0f32 { vh - PAD * 2.0f32 } else { 1.0f32 }
+        let base_period = 6.0f32 * STRIDE
+        let repeats = 1u64
+        while (repeats.to_f32() * base_period) < inner_h { repeats += 1u64 }
+        let count = repeats * 6u64
+        let q = (s.offset / STRIDE).to_u64()
+        let r = s.offset - q.to_f32() * STRIDE
+        let root = v.style(ui.Style { pad: ui.Insets.all(PAD), bg: .Some(ui.Color.from_rgb(0x121218u32, 1.0)), clip_children: true })
+        v.col("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.key(.Space, ui.Mods {}, Msg.Toggle)
+            v.col("bars", ui.Box { w: .Fill, h: .Fill, gap: GAP }) { mut v =>
+                v.spacer("lead", .Fill, .Fixed { pt: r })
+                for k in 0..count {
+                    let ix = (k + 6u64 - (q % 6u64)) % 6u64
+                    let st = v.style(ui.Style { bg: .Some(bar_color(ix)), radius: 18.0 })
+                    v.rect("bar-${k}", ui.Box { style: st, w: .Fill, h: .Fixed { pt: ITEM_H } })
+                }
+            }
+        }
+    }
+    fn on(mut s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            Msg.Toggle => s.paused = !s.paused
+            Msg.Quit => cmds.quit()
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(800.0, 600.0, "Scroll", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 800.0, 600.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let last = std.perf.now_ns()
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(16u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let dt = if now >= last { (now - last).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
+            let period = 6.0f32 * STRIDE
+            let advance = if st.paused { 0.0f32 } else { SPEED * dt }
+            let next = State { offset: (st.offset + advance) % period, paused: st.paused }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+            last = now
+        }
+        sh.close()
+        0u8
+    }
+}

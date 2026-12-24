@@ -1,0 +1,115 @@
+// Tree: a release task tree (fetch, compile, package) with nested rows and progress.
+// Port of lewkit's examples/app/tree to a native pkg/ui app.
+namespace examples_tree
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State { elapsed_ms: u64 = 0u64 }
+
+struct Row {
+    indent: u8
+    glyph: str
+    name: str
+    detail: str
+    pct: u64
+}
+
+fn pct_at(elapsed: u64, start: u64, dur: u64) -> u64 {
+    if elapsed >= start + dur { return 100u64 }
+    if elapsed <= start { return 0u64 }
+    (elapsed - start) * 100u64 / dur
+}
+
+fn row_state(pct: u64) -> str {
+    if pct >= 100u64 { "✔" } else if pct > 0u64 { "▶" } else { "⏸" }
+}
+
+fn rows_for(elapsed: u64) -> Vec<Row> {
+    let r: Vec<Row> = []
+    let root_pct = pct_at(elapsed, 0u64, 6650u64)
+    r.push(Row { indent: 0u8, glyph: row_state(root_pct), name: "release", detail: if root_pct >= 100u64 { "done" } else { "orchestrating" }, pct: root_pct })
+    let fetch_pct = pct_at(elapsed, 0u64, 2100u64)
+    r.push(Row { indent: 1u8, glyph: row_state(fetch_pct), name: "fetch", detail: "mirrors", pct: fetch_pct })
+    let reg_pct = pct_at(elapsed, 0u64, 1400u64)
+    r.push(Row { indent: 2u8, glyph: row_state(reg_pct), name: "registry", detail: if reg_pct >= 100u64 { "done" } else { "GET /mods" }, pct: reg_pct })
+    let sum_pct = pct_at(elapsed, 1400u64, 700u64)
+    r.push(Row { indent: 2u8, glyph: row_state(sum_pct), name: "checksum", detail: "sha256", pct: sum_pct })
+    let comp_pct = pct_at(elapsed, 2100u64, 2450u64)
+    r.push(Row { indent: 1u8, glyph: row_state(comp_pct), name: "compile", detail: "frontend", pct: comp_pct })
+    let parse_pct = pct_at(elapsed, 2100u64, 1050u64)
+    r.push(Row { indent: 2u8, glyph: row_state(parse_pct), name: "parse", detail: "syntax", pct: parse_pct })
+    let typ_pct = pct_at(elapsed, 3150u64, 350u64)
+    r.push(Row { indent: 2u8, glyph: row_state(typ_pct), name: "typecheck", detail: "infer", pct: typ_pct })
+    let gen_pct = pct_at(elapsed, 3500u64, 1050u64)
+    r.push(Row { indent: 2u8, glyph: row_state(gen_pct), name: "codegen", detail: "targets", pct: gen_pct })
+    let isa_a = pct_at(elapsed, 3500u64, 1050u64)
+    r.push(Row { indent: 3u8, glyph: row_state(isa_a), name: "amd64", detail: "emit amd64", pct: isa_a })
+    r.push(Row { indent: 3u8, glyph: row_state(isa_a), name: "arm64", detail: "emit arm64", pct: isa_a })
+    let pkg_pct = pct_at(elapsed, 4550u64, 2100u64)
+    r.push(Row { indent: 1u8, glyph: row_state(pkg_pct), name: "package", detail: "artifacts", pct: pkg_pct })
+    let tar_pct = pct_at(elapsed, 4550u64, 1750u64)
+    r.push(Row { indent: 2u8, glyph: row_state(tar_pct), name: "tarball", detail: "tar czf", pct: tar_pct })
+    let sign_pct = pct_at(elapsed, 6300u64, 350u64)
+    r.push(Row { indent: 2u8, glyph: row_state(sign_pct), name: "sign", detail: "minisign", pct: sign_pct })
+    r
+}
+
+fn indent_str(n: u8) -> str {
+    let out: str = ""
+    let i = 0u8
+    while i < n { std.text.push(mut out, "  "); i += 1u8 }
+    out
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let root = v.style(ui.Style { pad: ui.Insets.all(16.0), bg: .Some(ui.Color.from_rgb(0x16161Cu32, 1.0)) })
+        let title = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) })
+        let mono = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO) })
+        let rows = rows_for(s.elapsed_ms)
+        v.col("root", ui.Box { style: root, w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.text("title", "Tree", title)
+            v.scroll("rows", ui.Box { gap: 2.0 }) { mut v =>
+                for i in 0..rows.len() {
+                    let r = rows[i]
+                    v.text("row-${i}", "${indent_str(r.indent)}${r.glyph} ${r.name} · ${r.detail} ${r.pct}%", mono)
+                }
+            }
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(520.0, 520.0, "Tree", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 520.0, 520.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        let start = std.perf.now_ns()
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(50u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let elapsed = if now >= start { (now - start) / 1_000_000u64 } else { 0u64 }
+            let next = State { elapsed_ms: elapsed }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        }
+        sh.close()
+        0u8
+    }
+}

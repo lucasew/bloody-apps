@@ -1,0 +1,244 @@
+// Duck: a low-poly mallard turns on a bright credits card, one revolution every 6.8 seconds.
+// Port of lewkit's examples/app/duck to pkg/ui triangles (solid-shaded procedural mesh).
+namespace examples_duck
+
+const TURNS_PER_LOOP: f32 = 1.0f32 / 6.8f32
+const LIGHT_X: f32 = -0.35f32
+const LIGHT_Y: f32 = 0.85f32
+const LIGHT_Z: f32 = 0.40f32
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State { yaw: f32 = 0.0f32 }
+
+@derive(Copy) struct V3 { x: f32, y: f32, z: f32 }
+@derive(Copy) struct Cam { right: V3, up: V3, fwd: V3, eye: V3, focal: f32, aspect: f32, w: f32, h: f32 }
+@derive(Copy) struct DTri { depth: f32, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, color: ui.Color }
+
+fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+fn vadd(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+fn vsub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+fn vmul(a: V3, s: f32) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+fn vdot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn vcross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+fn vnorm(a: V3) -> V3 {
+    let l = std.f32.sqrt(vdot(a, a))
+    if l < 0.00001f32 { v3(0.0f32, 0.0f32, 0.0f32) } else { vmul(a, 1.0f32 / l) }
+}
+fn vrot_y(p: V3, yaw: f32) -> V3 {
+    let c = std.f32.cos(yaw)
+    let s = std.f32.sin(yaw)
+    v3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z)
+}
+fn shade_color(c: ui.Color, k: f32) -> ui.Color {
+    ui.Color { r: c.r * k, g: c.g * k, b: c.b * k, a: c.a }
+}
+
+fn make_cam(w: f32, h: f32) -> Cam {
+    let eye = v3(1.65f32, 0.70f32, 1.45f32)
+    let target = v3(0.0f32, 0.42f32, 0.12f32)
+    let fwd = vnorm(vsub(target, eye))
+    let right = vnorm(vcross(fwd, v3(0.0f32, 1.0f32, 0.0f32)))
+    let up = vcross(right, fwd)
+    let focal = 1.0f32 / std.f32.tan(28.0f32 * 3.14159265f32 / 180.0f32)
+    Cam { right, up, fwd, eye, focal, aspect: w / h, w, h }
+}
+
+fn camera_point(p: V3, cam: Cam) -> V3 {
+    let d = vsub(p, cam.eye)
+    v3(vdot(d, cam.right), vdot(d, cam.up), vdot(d, cam.fwd))
+}
+
+fn project_split(p: V3, cam: Cam) -> (f32, f32, f32, bool) {
+    let c = camera_point(p, cam)
+    if c.z < 0.05f32 { return (0.0f32, 0.0f32, c.z, false) }
+    let sx = (cam.focal / cam.aspect) * (c.x / c.z) * 0.5f32 + 0.5f32
+    let sy = 0.5f32 - cam.focal * (c.y / c.z) * 0.5f32
+    (sx * cam.w, sy * cam.h, c.z, true)
+}
+
+fn rotate_pivot(p: V3, yaw: f32) -> V3 {
+    let pivot = v3(0.0f32, 0.45f32, 0.10f32)
+    vadd(vrot_y(vsub(p, pivot), yaw), pivot)
+}
+
+fn push_tri(mut out: Vec<DTri>, cam: Cam, a0: V3, b0: V3, c0: V3, base: ui.Color, yaw: f32) {
+    let n0 = vnorm(vcross(vsub(b0, a0), vsub(c0, a0)))
+    if std.f32.abs(n0.x) + std.f32.abs(n0.y) + std.f32.abs(n0.z) < 0.0001f32 { return }
+    let a = rotate_pivot(a0, yaw)
+    let b = rotate_pivot(b0, yaw)
+    let c = rotate_pivot(c0, yaw)
+    let (ax, ay, az, oka) = project_split(a, cam)
+    let (bx, by, bz, okb) = project_split(b, cam)
+    let (cx, cy, cz, okc) = project_split(c, cam)
+    if !oka || !okb || !okc { return }
+    let n = vrot_y(n0, yaw)
+    let light = vnorm(v3(LIGHT_X, LIGHT_Y, LIGHT_Z))
+    let nl = std.f32.max(0.0f32, vdot(n, light))
+    let gain = 0.42f32 + 0.58f32 * nl
+    out.push(DTri { depth: (az + bz + cz) / 3.0f32, ax, ay, bx, by, cx, cy, color: shade_color(base, gain) })
+}
+
+fn push_quad(mut out: Vec<DTri>, cam: Cam, a: V3, b: V3, c: V3, d: V3, base: ui.Color, yaw: f32) {
+    push_tri(mut out, cam, a, b, c, base, yaw)
+    push_tri(mut out, cam, a, c, d, base, yaw)
+}
+
+fn ellipsoid_pt(center: V3, radius: V3, lat: f32, lon: f32) -> V3 {
+    let phi = (lat - 0.5f32) * 3.14159265f32
+    let theta = lon * 6.2831853f32
+    let nx = std.f32.cos(phi) * std.f32.cos(theta)
+    let ny = std.f32.sin(phi)
+    let nz = std.f32.cos(phi) * std.f32.sin(theta)
+    v3(center.x + nx * radius.x, center.y + ny * radius.y, center.z + nz * radius.z)
+}
+
+fn push_ellipsoid(
+    mut out: Vec<DTri>,
+    cam: Cam,
+    center: V3,
+    radius: V3,
+    lat_n: u64,
+    lon_n: u64,
+    color: ui.Color,
+    yaw: f32,
+) {
+    let il = 0u64
+    while il < lat_n {
+        let fl0 = il.to_f32() / lat_n.to_f32()
+        let fl1 = (il + 1u64).to_f32() / lat_n.to_f32()
+        let io = 0u64
+        while io < lon_n {
+            let fo0 = io.to_f32() / lon_n.to_f32()
+            let fo1 = (io + 1u64).to_f32() / lon_n.to_f32()
+            let a = ellipsoid_pt(center, radius, fl0, fo0)
+            let b = ellipsoid_pt(center, radius, fl0, fo1)
+            let c = ellipsoid_pt(center, radius, fl1, fo1)
+            let d = ellipsoid_pt(center, radius, fl1, fo0)
+            push_tri(mut out, cam, a, d, b, color, yaw)
+            push_tri(mut out, cam, b, d, c, color, yaw)
+            io += 1u64
+        }
+        il += 1u64
+    }
+}
+
+fn sort_tris(mut tris: Vec<DTri>) {
+    let n = tris.len()
+    let i = 1u64
+    while i < n {
+        let cur = tris[i]
+        let j = i
+        while j > 0u64 {
+            let prev = tris[j - 1u64]
+            if prev.depth >= cur.depth { break }
+            tris[j] = prev
+            j -= 1u64
+        }
+        tris[j] = cur
+        i += 1u64
+    }
+}
+
+fn build_duck(yaw: f32, cam: Cam) -> Vec<DTri> {
+    let out: Vec<DTri> = Vec.with_capacity<DTri>(420u64)
+    let body = ui.Color.srgb(232u8, 196u8, 48u8, 1.0)
+    let belly = ui.Color.srgb(246u8, 220u8, 90u8, 1.0)
+    let chest = ui.Color.srgb(28u8, 32u8, 28u8, 1.0)
+    let head = ui.Color.srgb(18u8, 92u8, 42u8, 1.0)
+    let beak = ui.Color.srgb(232u8, 122u8, 28u8, 1.0)
+    let fin = ui.Color.srgb(36u8, 214u8, 72u8, 1.0)
+    let eye = ui.Color.srgb(12u8, 12u8, 12u8, 1.0)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.42f32, 0.02f32), v3(0.40f32, 0.30f32, 0.58f32), 5u64, 8u64, body, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.30f32, 0.05f32), v3(0.30f32, 0.16f32, 0.42f32), 3u64, 6u64, belly, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.58f32, 0.42f32), v3(0.22f32, 0.20f32, 0.18f32), 3u64, 6u64, chest, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.68f32, 0.46f32), v3(0.12f32, 0.16f32, 0.13f32), 3u64, 6u64, head, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.92f32, 0.62f32), v3(0.20f32, 0.17f32, 0.22f32), 4u64, 8u64, head, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.90f32, 0.88f32), v3(0.08f32, 0.055f32, 0.16f32), 2u64, 6u64, beak, yaw)
+    push_ellipsoid(mut out, cam, v3(0.08f32, 0.97f32, 0.74f32), v3(0.032f32, 0.032f32, 0.032f32), 2u64, 4u64, eye, yaw)
+    push_ellipsoid(mut out, cam, v3(-0.08f32, 0.97f32, 0.74f32), v3(0.032f32, 0.032f32, 0.032f32), 2u64, 4u64, eye, yaw)
+    push_ellipsoid(mut out, cam, v3(0.0f32, 0.52f32, -0.58f32), v3(0.09f32, 0.07f32, 0.20f32), 2u64, 5u64, body, yaw)
+    push_ellipsoid(mut out, cam, v3(0.29f32, 0.48f32, -0.04f32), v3(0.15f32, 0.05f32, 0.34f32), 2u64, 6u64, fin, yaw)
+    push_ellipsoid(mut out, cam, v3(-0.29f32, 0.48f32, -0.04f32), v3(0.15f32, 0.05f32, 0.34f32), 2u64, 6u64, fin, yaw)
+    sort_tris(mut out)
+    out
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let vw = v.width()
+        let vh = v.height()
+        let bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(246u8, 254u8, 12u8, 1.0)) })
+        let ink = v.style(ui.Style { color: .Some(ui.Color.srgb(16u8, 16u8, 16u8, 1.0)) })
+        let big = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(16u8, 16u8, 16u8, 1.0)) })
+        let small = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(ui.Color.srgb(16u8, 16u8, 16u8, 1.0)) })
+        let cam = make_cam(vw, vh)
+        let tris = build_duck(s.yaw, cam)
+        v.stack("root", ui.Box { style: bg, w: .Fill, h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            for i in 0..tris.len() {
+                let t = tris[i]
+                v.tri(ui.engine.tri_solid(t.ax, t.ay, t.bx, t.by, t.cx, t.cy, t.color, 1.0f32, ui.engine.NO_CLIP, 0u32))
+            }
+            v.col("card", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                v.row("top", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(18.0), gap: 10.0, align: .Center }) { mut v =>
+                    v.text("brand", "Cyberpunk", big)
+                    v.text("year", "2077", small)
+                }
+                v.space()
+                v.row("bottom", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(18.0), gap: 18.0, justify: .SpaceBetween, align: .End }) { mut v =>
+                    v.col("credits", ui.Box { gap: 2.0 }) { mut v =>
+                        v.text("thanks", "Thank you,", small)
+                        v.text("names", "Marcin Iwiński  &  Adam Badowski", ink)
+                        v.text("roles", "CO-FOUNDER · HEAD OF STUDIO", small)
+                    }
+                    v.text("studio", "CD PROJEKT RED", ink)
+                }
+            }
+        }
+    }
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { Msg.Quit => cmds.quit() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(996.0, 560.0, "Duck", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 996.0, 560.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        let text = ui.OutlineText { advance: 8.5 }
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        let last = std.perf.now_ns()
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(16u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let dt = if now >= last { (now - last).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
+            let next = State { yaw: s_wrap(st.yaw + dt * TURNS_PER_LOOP * 6.2831853f32) }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
+            st = next
+            last = now
+        }
+        sh.close()
+        0u8
+    }
+}
+
+fn s_wrap(yaw: f32) -> f32 {
+    let tau = 6.2831853f32
+    let v = yaw - std.f32.floor(yaw / tau) * tau
+    v
+}
