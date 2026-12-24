@@ -133,10 +133,12 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
   may need the matching Blood host adapter exports for your app.
 - Cross builds use pure-Blood FFI WindowHost backends. The macOS host opens a minimal
   AppKit window/event loop; the Android host is a code-less `ANativeActivity` backend with
-  software framebuffer rendering, real Android font rasterization (`android.graphics` via
-  JNI), system-bar/cutout/IME dead-zone insets, and soft-keyboard text input. Linux and
-  Windows hosts remain linkage-complete stubs until native window backends land. Use
-  `--binary`, `--lib`, and `--app` to package real native binaries produced on each platform.
+  software framebuffer rendering (quads, text, and Gouraud triangles), real Android font
+  rasterization (`android.graphics` via JNI), density-aware full usable-area layout with
+  system-bar/cutout/IME dead-zone insets, and soft-keyboard text input (including Enter and
+  backspace key events). Linux and Windows hosts remain linkage-complete stubs until native
+  window backends land. Use `--binary`, `--lib`, and `--app` to package real native binaries
+  produced on each platform.
 - Windows `.exe` packaging copies the Blood binary; icon/version resource stamping
   is not implemented yet.
 
@@ -156,7 +158,7 @@ mode links cleanly.
 
 ## Examples
 
-Six native Blood UI examples live under `examples/app`: `basic`, `counter`, `ticker`, `elm`, `notepad`, and `tasks`. They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. Run `mise run examples` to lock and check them all, build any app with `bloody-apps build`, or see `examples/app/README.md` for running and packaging one.
+Eight native Blood UI examples live under `examples/app`: `basic`, `counter`, `ticker`, `elm`, `notepad`, `editor`, `chess`, and `tasks`. They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. `editor` edits a single UTF-8 buffer with embedded newlines, while `chess` projects a low-poly 3D board through `pkg/ui` triangles. Run `mise run examples` to lock and check them all, build any app with `bloody-apps build`, or see `examples/app/README.md` for running and packaging one.
 
 ## Source map
 

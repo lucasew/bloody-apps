@@ -1,0 +1,758 @@
+// Chess: click-to-move chess against a deterministic CPU, rendered as a 3D scene.
+// Port of lewkit's examples/app/chess rules (no castling, en passant or promotion).
+// The board, slab and pieces are low-poly 3D meshes projected in Blood and drawn
+// through pkg/ui triangles; a ray/plane pick maps taps back to board squares.
+namespace examples_chess
+
+const SIDE_WHITE: u8 = 0u8
+const SIDE_BLACK: u8 = 1u8
+
+const KIND_KING: u8 = 0u8
+const KIND_QUEEN: u8 = 1u8
+const KIND_BISHOP: u8 = 2u8
+const KIND_KNIGHT: u8 = 3u8
+const KIND_ROOK: u8 = 4u8
+const KIND_PAWN: u8 = 5u8
+
+const LIGHT_X: f32 = -0.3844f32
+const LIGHT_Y: f32 = 0.7882f32
+const LIGHT_Z: f32 = 0.4806f32
+
+@derive(Eq, Show) pub enum Msg {
+    Tap { x: u8, y: u8 }
+    Reset
+}
+
+@derive(Copy) pub struct Piece {
+    color: u8 = 0u8
+    kind: u8 = 0u8
+    x: u8 = 0u8
+    y: u8 = 0u8
+    alive: bool = false
+}
+
+pub struct State {
+    pieces: [Piece; 32] = [Piece{}; 32]
+    turn: u8 = SIDE_WHITE
+    selected: i64 = -1i64
+    over: bool = false
+    winner: u8 = SIDE_WHITE
+    message: str = "Next move: White"
+}
+
+@derive(Copy) struct V3 {
+    x: f32
+    y: f32
+    z: f32
+}
+
+@derive(Copy) struct View3 {
+    eye: V3
+    right: V3
+    up: V3
+    fwd: V3
+    scale: f32
+    cx: f32
+    cy: f32
+}
+
+@derive(Copy) struct DrawTri {
+    layer: u8
+    depth: f32
+    ax: f32
+    ay: f32
+    bx: f32
+    by: f32
+    cx: f32
+    cy: f32
+    color: ui.Color
+}
+
+// ---- chess rules ----
+
+fn abs_i64(v: i64) -> i64 {
+    if v < 0i64 { -v } else { v }
+}
+
+fn piece_index(pieces: [Piece; 32], x: u8, y: u8) -> i64 {
+    for i in 0..32u64 {
+        let p = pieces[i]
+        if p.alive && p.x == x && p.y == y { return i.to_i64() }
+    }
+    -1i64
+}
+
+fn in_between(v: u8, a: u8, b: u8) -> bool {
+    let vi = v.to_i64()
+    let ai = a.to_i64()
+    let bi = b.to_i64()
+    (vi > ai && vi < bi) || (vi > bi && vi < ai)
+}
+
+fn path_empty(pieces: [Piece; 32], x0: u8, y0: u8, x1: u8, y1: u8) -> bool {
+    if x0 == x1 {
+        for i in 0..32u64 {
+            let p = pieces[i]
+            if p.alive && p.x == x0 && in_between(p.y, y0, y1) { return false }
+        }
+    }
+    if y0 == y1 {
+        for i in 0..32u64 {
+            let p = pieces[i]
+            if p.alive && p.y == y0 && in_between(p.x, x0, x1) { return false }
+        }
+    }
+    let dx = abs_i64(x0.to_i64() - x1.to_i64())
+    let dy = abs_i64(y0.to_i64() - y1.to_i64())
+    if dx == dy {
+        let step = 1i64
+        while step < dx {
+            let sx = if x1 > x0 { x0.to_i64() + step } else { x0.to_i64() - step }
+            let sy = if y1 > y0 { y0.to_i64() + step } else { y0.to_i64() - step }
+            if piece_index(pieces, sx.to_u8(), sy.to_u8()) >= 0i64 { return false }
+            step += 1i64
+        }
+    }
+    true
+}
+
+fn pawn_valid(p: Piece, x: u8, y: u8, pieces: [Piece; 32]) -> bool {
+    let forward = if p.color == SIDE_WHITE { 1i64 } else { -1i64 }
+    let start = if p.color == SIDE_WHITE { 1u8 } else { 6u8 }
+    let enemy = if p.color == SIDE_WHITE { SIDE_BLACK } else { SIDE_WHITE }
+    let dx = x.to_i64() - p.x.to_i64()
+    let dy = y.to_i64() - p.y.to_i64()
+    if dx == forward && p.y == y && piece_index(pieces, x, y) < 0i64 { return true }
+    if p.x == start && dx == 2i64 * forward && p.y == y && path_empty(pieces, p.x, p.y, x, y) {
+        if piece_index(pieces, x, y) < 0i64 { return true }
+    }
+    if dx == forward && (dy == 1i64 || dy == -1i64) {
+        let occ = piece_index(pieces, x, y)
+        if occ >= 0i64 && pieces[occ.to_u64()].color == enemy { return true }
+    }
+    false
+}
+
+fn valid(p: Piece, x: u8, y: u8, pieces: [Piece; 32]) -> bool {
+    let occ = piece_index(pieces, x, y)
+    if occ >= 0i64 && pieces[occ.to_u64()].color == p.color { return false }
+    let dx = x.to_i64() - p.x.to_i64()
+    let dy = y.to_i64() - p.y.to_i64()
+    let adx = abs_i64(dx)
+    let ady = abs_i64(dy)
+    if p.kind == KIND_KING {
+        return adx <= 1i64 && ady <= 1i64 && (dx != 0i64 || dy != 0i64)
+    }
+    if p.kind == KIND_QUEEN {
+        let straight = (adx == ady || dx == 0i64 || dy == 0i64) && (dx != 0i64 || dy != 0i64)
+        return straight && path_empty(pieces, p.x, p.y, x, y)
+    }
+    if p.kind == KIND_BISHOP {
+        return adx == ady && (dx != 0i64 || dy != 0i64) && path_empty(pieces, p.x, p.y, x, y)
+    }
+    if p.kind == KIND_KNIGHT {
+        return (adx == 2i64 && ady == 1i64) || (adx == 1i64 && ady == 2i64)
+    }
+    if p.kind == KIND_ROOK {
+        let straight = (dx == 0i64 || dy == 0i64) && (dx != 0i64 || dy != 0i64)
+        return straight && path_empty(pieces, p.x, p.y, x, y)
+    }
+    pawn_valid(p, x, y, pieces)
+}
+
+fn axis_center(v: u8) -> i64 {
+    let a = abs_i64(v.to_i64() - 3i64)
+    let b = abs_i64(v.to_i64() - 4i64)
+    if b < a { b } else { a }
+}
+
+fn center_pull(x: u8, y: u8) -> i64 {
+    6i64 - axis_center(x) - axis_center(y)
+}
+
+fn capture_value(kind: u8) -> i64 {
+    if kind == KIND_QUEEN { return 9i64 }
+    if kind == KIND_ROOK { return 5i64 }
+    if kind == KIND_BISHOP || kind == KIND_KNIGHT { return 3i64 }
+    if kind == KIND_KING { return 40i64 }
+    1i64
+}
+
+fn advance_bonus(mover: Piece, x: u8) -> i64 {
+    if mover.kind == KIND_PAWN {
+        if mover.color == SIDE_WHITE { return x.to_i64() - mover.x.to_i64() }
+        return mover.x.to_i64() - x.to_i64()
+    }
+    if mover.kind == KIND_KNIGHT || mover.kind == KIND_BISHOP {
+        let back = if mover.color == SIDE_BLACK { 7u8 } else { 0u8 }
+        if mover.x == back && x != back { return 2i64 }
+    }
+    0i64
+}
+
+fn move_score(mover: Piece, x: u8, y: u8, pieces: [Piece; 32]) -> i64 {
+    let score = center_pull(x, y) * 3i64 + advance_bonus(mover, x)
+    let occ = piece_index(pieces, x, y)
+    if occ >= 0i64 {
+        let p = pieces[occ.to_u64()]
+        if p.color != mover.color { score += capture_value(p.kind) * 100i64 }
+    }
+    score
+}
+
+fn cpu_better(p: Piece, x: u8, y: u8, bp: Piece, bx: u8, by: u8) -> bool {
+    if p.x != bp.x { return p.x < bp.x }
+    if p.y != bp.y { return p.y < bp.y }
+    if p.kind != bp.kind { return p.kind < bp.kind }
+    if x != bx { return x < bx }
+    y < by
+}
+
+fn apply_move(mut s: State, ix: u64, x: u8, y: u8) {
+    if ix >= 32u64 || !s.pieces[ix].alive { return }
+    let mover = s.pieces[ix]
+    for i in 0..32u64 {
+        let p = s.pieces[i]
+        if p.alive && p.x == x && p.y == y && p.color != mover.color {
+            s.pieces[i].alive = false
+            if p.kind == KIND_KING {
+                s.over = true
+                s.winner = mover.color
+            }
+        }
+    }
+    s.pieces[ix].x = x
+    s.pieces[ix].y = y
+    s.turn = if mover.color == SIDE_WHITE { SIDE_BLACK } else { SIDE_WHITE }
+    s.selected = -1i64
+}
+
+fn cpu_move(mut s: State) {
+    let found = false
+    let best_score = -999999i64
+    let best_ix = 0u64
+    let best_x = 0u8
+    let best_y = 0u8
+    let best_p = Piece {}
+    for i in 0..32u64 {
+        let p = s.pieces[i]
+        if !p.alive || p.color != SIDE_BLACK { continue }
+        for xi in 0..8u64 {
+            for yi in 0..8u64 {
+                let x = xi.to_u8()
+                let y = yi.to_u8()
+                if valid(p, x, y, s.pieces) {
+                    let sc = move_score(p, x, y, s.pieces)
+                    if !found || sc > best_score || (sc == best_score && cpu_better(p, x, y, best_p, best_x, best_y)) {
+                        found = true
+                        best_score = sc
+                        best_ix = i
+                        best_x = x
+                        best_y = y
+                        best_p = p
+                    }
+                }
+            }
+        }
+    }
+    if found { apply_move(mut s, best_ix, best_x, best_y) }
+}
+
+fn refresh_message(mut s: State) {
+    if s.over {
+        s.message = if s.winner == SIDE_WHITE {
+            "White won. Thanks for playing!"
+        } else {
+            "Black won. Thanks for playing!"
+        }
+    } else {
+        s.message = if s.turn == SIDE_WHITE { "Next move: White" } else { "Next move: Black" }
+    }
+}
+
+fn handle_tap(mut s: State, x: u8, y: u8) {
+    if s.over || x >= 8u8 || y >= 8u8 { return }
+    let occ = piece_index(s.pieces, x, y)
+    if s.selected >= 0i64 {
+        let sel = s.selected.to_u64()
+        if sel < 32u64 && s.pieces[sel].alive {
+            let mover = s.pieces[sel]
+            if mover.color == s.turn && valid(mover, x, y, s.pieces) {
+                apply_move(mut s, sel, x, y)
+                if !s.over && s.turn == SIDE_BLACK { cpu_move(mut s) }
+                refresh_message(mut s)
+                return
+            }
+        }
+        if occ >= 0i64 && s.pieces[occ.to_u64()].alive && s.pieces[occ.to_u64()].color == s.turn {
+            s.selected = occ
+        } else {
+            s.selected = -1i64
+        }
+        return
+    }
+    if occ >= 0i64 && s.pieces[occ.to_u64()].alive && s.pieces[occ.to_u64()].color == s.turn {
+        s.selected = occ
+    }
+}
+
+fn reset_state(mut s: State) {
+    for i in 0..32u64 { s.pieces[i] = Piece {} }
+    let back: [u8; 8] = [KIND_ROOK, KIND_KNIGHT, KIND_BISHOP, KIND_QUEEN, KIND_KING, KIND_BISHOP, KIND_KNIGHT, KIND_ROOK]
+    let k = 0u64
+    for y in 0..8u64 {
+        let yu = y.to_u8()
+        s.pieces[k] = Piece { color: SIDE_WHITE, kind: back[y], x: 0u8, y: yu, alive: true }
+        k += 1u64
+        s.pieces[k] = Piece { color: SIDE_BLACK, kind: back[y], x: 7u8, y: yu, alive: true }
+        k += 1u64
+    }
+    for y in 0..8u64 {
+        let yu = y.to_u8()
+        s.pieces[k] = Piece { color: SIDE_WHITE, kind: KIND_PAWN, x: 1u8, y: yu, alive: true }
+        k += 1u64
+        s.pieces[k] = Piece { color: SIDE_BLACK, kind: KIND_PAWN, x: 6u8, y: yu, alive: true }
+        k += 1u64
+    }
+    s.turn = SIDE_WHITE
+    s.selected = -1i64
+    s.over = false
+    s.winner = SIDE_WHITE
+    s.message = "Next move: White"
+}
+
+fn initial_state() -> State {
+    let s = State {}
+    reset_state(mut s)
+    s
+}
+
+// ---- 3D math ----
+
+fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+
+fn vadd(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+
+fn vsub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+
+fn vmul(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+
+fn vdot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+
+fn vcross(a: V3, b: V3) -> V3 {
+    V3 {
+        x: a.y * b.z - a.z * b.y
+        y: a.z * b.x - a.x * b.z
+        z: a.x * b.y - a.y * b.x
+    }
+}
+
+fn vnorm(a: V3) -> V3 {
+    let len = std.f32.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+    if !(len > 0.00001f32) { return v3(0.0f32, 0.0f32, 0.0f32) }
+    V3 { x: a.x / len, y: a.y / len, z: a.z / len }
+}
+
+fn project_unit(view: View3, p: V3) -> (f32, f32, f32) {
+    let d = vsub(p, view.eye)
+    let xc = vdot(d, view.right)
+    let yc = vdot(d, view.up)
+    let zc = vdot(d, view.fwd)
+    if zc < 0.05f32 { return (0.0f32, 0.0f32, zc) }
+    (xc / zc, yc / zc, zc)
+}
+
+fn project(view: View3, p: V3) -> (f32, f32, f32) {
+    let (nx, ny, zc) = project_unit(view, p)
+    (view.cx + nx * view.scale, view.cy - ny * view.scale, zc)
+}
+
+fn make_view3(eye: V3, target: V3, up_hint: V3, sw: f32, sh: f32) -> View3 {
+    let fwd = vnorm(vsub(target, eye))
+    let right = vnorm(vcross(fwd, up_hint))
+    let up = vcross(right, fwd)
+    let mut_view = View3 { eye, right, up, fwd, scale: 1.0f32, cx: 0.0f32, cy: 0.0f32 }
+    let minx = 1.0e9f32
+    let maxx = -1.0e9f32
+    let miny = 1.0e9f32
+    let maxy = -1.0e9f32
+    // Width fits the board footprint; height also reserves the tallest pieces.
+    for xi in 0..2u64 {
+        for zi in 0..2u64 {
+            let cx = if xi == 0u64 { -4.25f32 } else { 4.25f32 }
+            let cz = if zi == 0u64 { -4.25f32 } else { 4.25f32 }
+            let (nx, ny, zc) = project_unit(mut_view, v3(cx, 0.0f32, cz))
+            if zc > 0.05f32 {
+                if nx < minx { minx = nx }
+                if nx > maxx { maxx = nx }
+                if ny < miny { miny = ny }
+                if ny > maxy { maxy = ny }
+            }
+            let (_, ty, tz) = project_unit(mut_view, v3(cx, 2.35f32, cz))
+            if tz > 0.05f32 {
+                if ty < miny { miny = ty }
+                if ty > maxy { maxy = ty }
+            }
+        }
+    }
+    let bw = maxx - minx
+    let bh = maxy - miny
+    if !(bw > 0.001f32) || !(bh > 0.001f32) { return mut_view }
+    let sx = sw * 0.94f32 / bw
+    let sy = sh * 0.92f32 / bh
+    let scale = std.f32.min(sx, sy)
+    let mx = (minx + maxx) * 0.5f32
+    let my = (miny + maxy) * 0.5f32
+    View3 {
+        eye, right, up, fwd
+        scale
+        cx: sw * 0.5f32 - mx * scale
+        cy: sh * 0.5f32 + my * scale
+    }
+}
+
+fn shade_color(c: ui.Color, k: f32) -> ui.Color {
+    let kk = std.f32.max(0.0f32, std.f32.min(1.35f32, k))
+    ui.Color { r: c.r * kk, g: c.g * kk, b: c.b * kk, a: c.a }
+}
+
+fn add_face(mut out: Vec<DrawTri>, view: View3, a: V3, b: V3, c: V3, color: ui.Color, layer: u8) {
+    let n = vnorm(vcross(vsub(b, a), vsub(c, a)))
+    if std.f32.abs(n.x) + std.f32.abs(n.y) + std.f32.abs(n.z) < 0.0001f32 { return }
+    let (ax, ay, az) = project(view, a)
+    let (bx, by, bz) = project(view, b)
+    let (cx, cy, cz) = project(view, c)
+    if az < 0.06f32 || bz < 0.06f32 || cz < 0.06f32 { return }
+    let light = v3(LIGHT_X, LIGHT_Y, LIGHT_Z)
+    let nl = std.f32.abs(vdot(n, light))
+    let lit = 0.34f32 + 0.66f32 * nl
+    out.push(DrawTri {
+        layer
+        depth: (az + bz + cz) / 3.0f32
+        ax, ay, bx, by, cx, cy
+        color: shade_color(color, lit)
+    })
+}
+
+fn add_quad(mut out: Vec<DrawTri>, view: View3, a: V3, b: V3, c: V3, d: V3, color: ui.Color, layer: u8) {
+    add_face(mut out, view, a, b, c, color, layer)
+    add_face(mut out, view, a, c, d, color, layer)
+}
+
+fn ring_pt(cx: f32, y: f32, cz: f32, r: f32, ang: f32) -> V3 {
+    V3 { x: cx + std.f32.cos(ang) * r, y, z: cz + std.f32.sin(ang) * r }
+}
+
+fn add_frustum(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, y0: f32, r0: f32, y1: f32, r1: f32, sides: u64, color: ui.Color, layer: u8) {
+    let i = 0u64
+    while i < sides {
+        let a0 = std.f32.TAU * i.to_f32() / sides.to_f32()
+        let a1 = std.f32.TAU * (i + 1u64).to_f32() / sides.to_f32()
+        let p00 = ring_pt(cx, by + y0, cz, r0, a0)
+        let p01 = ring_pt(cx, by + y0, cz, r0, a1)
+        let p10 = ring_pt(cx, by + y1, cz, r1, a0)
+        let p11 = ring_pt(cx, by + y1, cz, r1, a1)
+        add_quad(mut out, view, p00, p01, p11, p10, color, layer)
+        i += 1u64
+    }
+}
+
+fn add_disk(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, y: f32, r: f32, sides: u64, color: ui.Color, layer: u8) {
+    let center = v3(cx, by + y, cz)
+    let i = 0u64
+    while i < sides {
+        let a0 = std.f32.TAU * i.to_f32() / sides.to_f32()
+        let a1 = std.f32.TAU * (i + 1u64).to_f32() / sides.to_f32()
+        let p0 = ring_pt(cx, by + y, cz, r, a0)
+        let p1 = ring_pt(cx, by + y, cz, r, a1)
+        add_face(mut out, view, center, p0, p1, color, layer)
+        i += 1u64
+    }
+}
+
+fn add_sphere(mut out: Vec<DrawTri>, view: View3, cx: f32, cy: f32, cz: f32, r: f32, sides: u64, color: ui.Color, layer: u8) {
+    let rings = 4u64
+    let stack = 0u64
+    while stack < rings {
+        let lat0 = -std.f32.HALF_PI + std.f32.PI * stack.to_f32() / rings.to_f32()
+        let lat1 = -std.f32.HALF_PI + std.f32.PI * (stack + 1u64).to_f32() / rings.to_f32()
+        let y0 = cy + std.f32.sin(lat0) * r
+        let y1 = cy + std.f32.sin(lat1) * r
+        let r0 = std.f32.cos(lat0) * r
+        let r1 = std.f32.cos(lat1) * r
+        let i = 0u64
+        while i < sides {
+            let a0 = std.f32.TAU * i.to_f32() / sides.to_f32()
+            let a1 = std.f32.TAU * (i + 1u64).to_f32() / sides.to_f32()
+            let p00 = ring_pt(cx, y0, cz, r0, a0)
+            let p01 = ring_pt(cx, y0, cz, r0, a1)
+            let p10 = ring_pt(cx, y1, cz, r1, a0)
+            let p11 = ring_pt(cx, y1, cz, r1, a1)
+            add_face(mut out, view, p00, p01, p11, color, layer)
+            add_face(mut out, view, p00, p11, p10, color, layer)
+            i += 1u64
+        }
+        stack += 1u64
+    }
+}
+
+fn add_box(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, color: ui.Color, layer: u8) {
+    let p000 = v3(cx + x0, by + y0, cz + z0)
+    let p001 = v3(cx + x0, by + y0, cz + z1)
+    let p010 = v3(cx + x0, by + y1, cz + z0)
+    let p011 = v3(cx + x0, by + y1, cz + z1)
+    let p100 = v3(cx + x1, by + y0, cz + z0)
+    let p101 = v3(cx + x1, by + y0, cz + z1)
+    let p110 = v3(cx + x1, by + y1, cz + z0)
+    let p111 = v3(cx + x1, by + y1, cz + z1)
+    add_quad(mut out, view, p010, p011, p111, p110, color, layer)
+    add_quad(mut out, view, p001, p101, p111, p011, color, layer)
+    add_quad(mut out, view, p000, p010, p110, p100, color, layer)
+    add_quad(mut out, view, p000, p001, p011, p010, color, layer)
+    add_quad(mut out, view, p100, p110, p111, p101, color, layer)
+}
+
+// ---- 3D pieces ----
+
+fn add_pawn(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.40f32, 0.14f32, 0.36f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.14f32, 0.22f32, 0.62f32, 0.15f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.62f32, 0.15f32, 0.74f32, 0.26f32, 8u64, color, 2u8)
+    add_sphere(mut out, view, cx, by + 1.0f32, cz, 0.27f32, 8u64, color, 2u8)
+}
+
+fn add_rook(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.42f32, 0.16f32, 0.38f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.16f32, 0.27f32, 1.12f32, 0.22f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.12f32, 0.22f32, 1.24f32, 0.33f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.24f32, 0.33f32, 1.48f32, 0.31f32, 8u64, color, 2u8)
+    add_disk(mut out, view, cx, by, cz, 1.48f32, 0.31f32, 8u64, color, 2u8)
+    // four battlements
+    for i in 0..4u64 {
+        let ang = std.f32.TAU * i.to_f32() / 4.0f32
+        let mx = std.f32.cos(ang) * 0.22f32
+        let mz = std.f32.sin(ang) * 0.22f32
+        add_box(mut out, view, cx + mx, by, cz + mz, -0.10f32, 0.10f32, 1.48f32, 1.70f32, -0.10f32, 0.10f32, color, 2u8)
+    }
+}
+
+fn add_knight(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.42f32, 0.16f32, 0.38f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.16f32, 0.34f32, 0.34f32, 0.26f32, 8u64, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.20f32, 0.20f32, 0.34f32, 0.82f32, -0.18f32, 0.18f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.18f32, 0.18f32, 0.82f32, 1.20f32, -0.14f32, 0.22f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.20f32, 0.20f32, 1.10f32, 1.54f32, -0.30f32, 0.24f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.16f32, 0.16f32, 1.06f32, 1.30f32, -0.52f32, -0.10f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.24f32, -0.06f32, 1.54f32, 1.78f32, -0.10f32, 0.10f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, 0.06f32, 0.24f32, 1.54f32, 1.78f32, -0.10f32, 0.10f32, color, 2u8)
+}
+
+fn add_bishop(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.42f32, 0.16f32, 0.38f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.16f32, 0.27f32, 0.38f32, 0.23f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.38f32, 0.23f32, 1.06f32, 0.13f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.06f32, 0.13f32, 1.16f32, 0.25f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.16f32, 0.10f32, 1.58f32, 0.22f32, 8u64, color, 2u8)
+    add_sphere(mut out, view, cx, by + 1.72f32, cz, 0.20f32, 8u64, color, 2u8)
+}
+
+fn add_queen(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.44f32, 0.17f32, 0.40f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.17f32, 0.29f32, 0.40f32, 0.25f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.40f32, 0.25f32, 1.14f32, 0.14f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.14f32, 0.14f32, 1.46f32, 0.34f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.46f32, 0.34f32, 1.62f32, 0.27f32, 8u64, color, 2u8)
+    add_disk(mut out, view, cx, by, cz, 1.62f32, 0.27f32, 8u64, color, 2u8)
+    add_sphere(mut out, view, cx, by + 1.86f32, cz, 0.20f32, 8u64, color, 2u8)
+}
+
+fn add_king(mut out: Vec<DrawTri>, view: View3, cx: f32, by: f32, cz: f32, color: ui.Color) {
+    add_frustum(mut out, view, cx, by, cz, 0.0f32, 0.44f32, 0.17f32, 0.40f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.17f32, 0.29f32, 0.40f32, 0.25f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 0.40f32, 0.25f32, 1.18f32, 0.14f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.18f32, 0.14f32, 1.50f32, 0.32f32, 8u64, color, 2u8)
+    add_frustum(mut out, view, cx, by, cz, 1.50f32, 0.32f32, 1.66f32, 0.28f32, 8u64, color, 2u8)
+    add_disk(mut out, view, cx, by, cz, 1.66f32, 0.28f32, 8u64, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.075f32, 0.075f32, 1.68f32, 2.30f32, -0.075f32, 0.075f32, color, 2u8)
+    add_box(mut out, view, cx, by, cz, -0.22f32, 0.22f32, 1.92f32, 2.07f32, -0.075f32, 0.075f32, color, 2u8)
+}
+
+fn add_piece(mut out: Vec<DrawTri>, view: View3, p: Piece, lifted: bool) {
+    let cx = p.y.to_f32() - 3.5f32
+    let cz = 3.5f32 - p.x.to_f32()
+    let by = if lifted { 0.18f32 } else { 0.0f32 }
+    let color = if p.color == SIDE_WHITE { ui.Color.srgb(240u8, 230u8, 208u8, 1.0) } else { ui.Color.srgb(66u8, 60u8, 70u8, 1.0) }
+    if p.kind == KIND_PAWN { add_pawn(mut out, view, cx, by, cz, color) }
+    else if p.kind == KIND_ROOK { add_rook(mut out, view, cx, by, cz, color) }
+    else if p.kind == KIND_KNIGHT { add_knight(mut out, view, cx, by, cz, color) }
+    else if p.kind == KIND_BISHOP { add_bishop(mut out, view, cx, by, cz, color) }
+    else if p.kind == KIND_QUEEN { add_queen(mut out, view, cx, by, cz, color) }
+    else { add_king(mut out, view, cx, by, cz, color) }
+}
+
+// ---- board ----
+
+fn tile_color(s: State, rx: u8, ry: u8) -> ui.Color {
+    let light = ui.Color.srgb(240u8, 217u8, 180u8, 1.0)
+    let dark = ui.Color.srgb(176u8, 128u8, 92u8, 1.0)
+    let base = if ((rx.to_u64() + ry.to_u64() + 1u64) % 2u64) == 0u64 { light } else { dark }
+    if s.selected >= 0i64 {
+        let sel = s.selected.to_u64()
+        if sel < 32u64 && s.pieces[sel].alive {
+            let mover = s.pieces[sel]
+            if mover.x == rx && mover.y == ry {
+                return ui.Color.srgb(246u8, 207u8, 88u8, 1.0)
+            }
+            if mover.color == s.turn && valid(mover, rx, ry, s.pieces) {
+                return ui.Color.mix_srgb(base, ui.Color.srgb(106u8, 170u8, 86u8, 1.0), 0.52f32)
+            }
+        }
+    }
+    base
+}
+
+fn build_scene(s: State, view: View3) -> Vec<DrawTri> {
+    let tris = Vec.with_capacity<DrawTri>(4096u64)
+    let slab = ui.Color.srgb(84u8, 52u8, 34u8, 1.0)
+    let slab_top = ui.Color.srgb(104u8, 66u8, 42u8, 1.0)
+    let e0 = v3(-4.28f32, -0.04f32, 4.28f32)
+    let e1 = v3(4.28f32, -0.04f32, 4.28f32)
+    let e2 = v3(4.28f32, -0.04f32, -4.28f32)
+    let e3 = v3(-4.28f32, -0.04f32, -4.28f32)
+    add_quad(mut tris, view, e0, e1, e2, e3, slab_top, 0u8)
+    let f0 = v3(-4.28f32, -0.04f32, 4.28f32)
+    let f1 = v3(4.28f32, -0.04f32, 4.28f32)
+    let f2 = v3(4.28f32, -0.55f32, 4.28f32)
+    let f3 = v3(-4.28f32, -0.55f32, 4.28f32)
+    add_quad(mut tris, view, f0, f1, f2, f3, slab, 0u8)
+    for rx in 0..8u64 {
+        for ry in 0..8u64 {
+            let rxu = rx.to_u8()
+            let ryu = ry.to_u8()
+            let x0 = ryu.to_f32() - 4.0f32 + 0.025f32
+            let x1 = ryu.to_f32() - 3.0f32 - 0.025f32
+            let z1 = 4.0f32 - rxu.to_f32() - 0.025f32
+            let z0 = 3.0f32 - rxu.to_f32() + 0.025f32
+            let p0 = v3(x0, 0.0f32, z1)
+            let p1 = v3(x1, 0.0f32, z1)
+            let p2 = v3(x1, 0.0f32, z0)
+            let p3 = v3(x0, 0.0f32, z0)
+            let c = tile_color(s, rxu, ryu)
+            add_quad(mut tris, view, p0, p1, p2, p3, c, 1u8)
+        }
+    }
+    for i in 0..32u64 {
+        let p = s.pieces[i]
+        if p.alive {
+            let lifted = s.selected == i.to_i64()
+            add_piece(mut tris, view, p, lifted)
+        }
+    }
+    tris
+}
+
+fn tri_before(a: DrawTri, b: DrawTri) -> bool {
+    if a.layer != b.layer { return a.layer < b.layer }
+    a.depth > b.depth
+}
+
+fn sort_tris(mut tris: Vec<DrawTri>) {
+    let n = tris.len()
+    let i = 1u64
+    while i < n {
+        let cur = tris[i]
+        let j = i
+        while j > 0u64 {
+            let prev = tris[j - 1u64]
+            if !tri_before(cur, prev) { break }
+            tris[j] = prev
+            j -= 1u64
+        }
+        tris[j] = cur
+        i += 1u64
+    }
+}
+
+fn pick_board(view: View3, sx: f32, sy: f32) -> i64 {
+    let nx = (sx - view.cx) / view.scale
+    let ny = (view.cy - sy) / view.scale
+    let rd = vnorm(v3(
+        view.fwd.x + view.right.x * nx + view.up.x * ny
+        view.fwd.y + view.right.y * nx + view.up.y * ny
+        view.fwd.z + view.right.z * nx + view.up.z * ny
+    ))
+    if rd.y >= -0.0001f32 { return -1i64 }
+    let t = -view.eye.y / rd.y
+    if !(t > 0.0f32) { return -1i64 }
+    let wx = view.eye.x + rd.x * t
+    let wz = view.eye.z + rd.z * t
+    if wx < -4.0f32 || wx > 4.0f32 || wz < -4.0f32 || wz > 4.0f32 { return -1i64 }
+    let fy = std.f32.floor(wx + 4.0f32)
+    let rx = std.f32.floor(4.0f32 - wz)
+    if rx < 0.0f32 || rx > 7.0f32 || fy < 0.0f32 || fy > 7.0f32 { return -1i64 }
+    rx.to_i64() * 8i64 + fy.to_i64()
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let dark = ui.Theme.dark()
+    let root = v.style(ui.Style { pad: ui.Insets.all(14.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let banner = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM)
+        color: .Some(dark.muted)
+    })
+    let hint = v.style(ui.Style { color: .Some(dark.muted) })
+    let vw = v.width()
+    let vh = v.height()
+    let scene_w = std.f32.max(80.0f32, vw - 28.0f32)
+    let scene_h = std.f32.max(80.0f32, vh - 108.0f32)
+    let eye = v3(0.0f32, 13.0f32, 7.8f32)
+    let target = v3(0.0f32, 0.0f32, 0.0f32)
+    let up = v3(0.0f32, 1.0f32, 0.0f32)
+    let view = make_view3(eye, target, up, scene_w, scene_h)
+    let tris = build_scene(s, view)
+    sort_tris(mut tris)
+    v.col("root", ui.Box { gap: 8.0, style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center, w: .Fill, h: .Fixed { pt: 28.0 } }) { mut v =>
+            v.text("title", "Chess", title)
+            v.space()
+            v.text("banner", s.message, banner)
+        }
+        v.stack("scene", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for i in 0..tris.len() {
+                let t = tris[i]
+                v.tri(ui.engine.tri_solid(t.ax, t.ay, t.bx, t.by, t.cx, t.cy, t.color, 1.0f32, ui.engine.NO_CLIP, 0u32))
+            }
+        }
+        v.on_input(|move ev| match ev.kind {
+            ui.InputKind.Down { button: ui.Button.Left, clicks: _ } => {
+                let code = pick_board(view, ev.x, ev.y)
+                if code >= 0i64 {
+                    let x = (code / 8i64).to_u8()
+                    let y = (code % 8i64).to_u8()
+                    ui.Reply.Send(Msg.Tap { x, y })
+                } else {
+                    ui.Reply.Take
+                }
+            }
+            _ => ui.Reply.Pass
+        })
+        v.row("actions", ui.Box { gap: 8.0, align: .Center, w: .Fill, h: .Fixed { pt: 36.0 } }) { mut v =>
+            ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0 }, .Dark, Msg.Reset)
+            v.text("hint", "Tap a piece, then a highlighted square.", hint)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Tap { x, y } => handle_tap(mut s, x, y)
+        Msg.Reset => reset_state(mut s)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Chess", 640.0, 480.0, initial_state(), draw, on)
+    }
+}

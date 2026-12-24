@@ -10,6 +10,7 @@ Native Blood UI apps modelled after lewkit's `examples/app` demos. Each director
 | `elm` | Two buttons that add and subtract an integer |
 | `notepad` | Editable in-memory text buffer with character count |
 | `editor` | Multi-line UTF-8 buffer editor with caret, line gutter, tap-to-place caret, and live stats |
+| `chess` | 2D chess board against a deterministic CPU with legal-move highlighting |
 | `tasks` | Three progress bars advanced on a timer |
 
 ## Run an example
