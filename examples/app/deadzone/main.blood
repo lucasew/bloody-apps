@@ -1,0 +1,101 @@
+// Dead Zone: black window with a single hue-cycling box filling the alive (usable) area.
+// Port of lewkit's examples/app/deadzone to pkg/ui. On Android the host keeps status/nav/cutout
+// and keyboard areas dead (black); the colored box covers only the usable content viewport.
+namespace examples_deadzone
+
+const HUE_TURNS_PER_SECOND: f64 = 0.12
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State {
+    r: u8 = 255u8
+    g: u8 = 0u8
+    b: u8 = 0u8
+}
+
+fn byte_of(channel: f64) -> u8 {
+    let scaled = channel * 255.0 + 0.5
+    if scaled <= 0.0 { 0u8 } else if scaled >= 255.0 { 255u8 } else { scaled.to_u8() }
+}
+
+fn wash(turns_in: f64) -> (u8, u8, u8) {
+    let turns = turns_in - std.f64.floor(turns_in)
+    let sector = turns * 6.0
+    let index = sector.to_i64()
+    let frac = sector - index.to_f64()
+    let red = 0.0f64
+    let green = 0.0f64
+    let blue = 0.0f64
+    if index <= 0i64 {
+        red = 1.0; green = frac; blue = 0.0
+    } else if index == 1i64 {
+        red = 1.0 - frac; green = 1.0; blue = 0.0
+    } else if index == 2i64 {
+        red = 0.0; green = 1.0; blue = frac
+    } else if index == 3i64 {
+        red = 0.0; green = 1.0 - frac; blue = 1.0
+    } else if index == 4i64 {
+        red = frac; green = 0.0; blue = 1.0
+    } else {
+        red = 1.0; green = 0.0; blue = 1.0 - frac
+    }
+    (byte_of(red), byte_of(green), byte_of(blue))
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0)) })
+        let rgb = (s.r.to_u32() << 16u32) | (s.g.to_u32() << 8u32) | s.b.to_u32()
+        let ink = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)) })
+        v.stack("root", ui.Box { style: black, w: .Fill, h: .Fill }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.rect("alive", ui.Box { style: ink, w: .Fill, h: .Fill })
+        }
+    }
+
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            Msg.Quit => cmds.quit()
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(480.0, 800.0, "Dead Zone", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        let st = State {}
+        let w = ui.Scene.open<Msg>(64u64, 480.0, 800.0)
+        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+            16,
+            ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+        )
+        let text = ui.OutlineText { advance: 8.5 }
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+        let start_ns = std.perf.now_ns()
+        let open = true
+        while open {
+            open = {
+                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+                sh.poll_inputs(33u64, mut into, mut w, mut st, text)
+            }
+            if !open { break }
+            let now = std.perf.now_ns()
+            let elapsed = if now >= start_ns { now - start_ns } else { 0u64 }
+            let turns = (elapsed.to_f64() / 1_000_000_000.0) * HUE_TURNS_PER_SECOND
+            let (r, g, b) = wash(turns)
+            let next = State { r, g, b }
+            w.invalidate()
+            let kind = w.step(next, mut sh, text)
+            if !(kind is ui.engine.FrameKind.Idle) {
+                let _ = sh.present(mut w, kind, w.wants_frame())
+            }
+        }
+        sh.close()
+        0u8
+    }
+}

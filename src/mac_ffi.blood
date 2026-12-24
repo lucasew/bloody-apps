@@ -37,6 +37,10 @@ pub struct ClipRect { pub b: [u8; 32] }
 
 @repr(C) @derive(Copy)
 pub struct QuadInst { pub b: [u8; 80] }
+@repr(C) @derive(Copy)
+pub struct TriInst { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
+pub struct ImageInst { pub b: [u8; 64] }
 
 @repr(C) @derive(Copy)
 pub struct TextRun { pub b: [u8; 64] }
@@ -1055,7 +1059,7 @@ pub fn wait_ms(wait_ms: u64) {
 }
 
 @c_fn("blood_ui_present_frame")
-pub fn present_frame(host: u64, quads: [QuadInst], tris: [u8], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [u8], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
+pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [ImageInst], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
     let _ = (tris, icons, strokes, images, flags, sidebar_w_milli)
     provide { std.Unsafe } {
     provide { MacGfx, CLib } {
@@ -1202,6 +1206,7 @@ pub fn mac_ffi_keep_block() -> str {
         let evs: [HostEvent] = std.buf.slice_mut<HostEvent>(mut evs_owner, 0u64, 0u64)
         let q: [QuadInst] = []
         let t: [TriInst] = []
+        let im: [ImageInst] = []
         let r: [TextRun] = []
         let c: [ClipRect] = []
         let i: [ImeCursor] = []
@@ -1227,7 +1232,7 @@ pub fn mac_ffi_keep_block() -> str {
         let _ = poll(0u64, 0u64, mut evs)
         let _ = poll_live(0u64, 0u64, mut evs, Option<std.ffi.Ptr<u8>>.None, 0u64)
         wait_ms(0u64)
-        let _ = present_frame(0u64, q, t, b, r, b, b, b, c, 0u64, 0u64)
+        let _ = present_frame(0u64, q, t, b, r, b, b, im, c, 0u64, 0u64)
         let _ = gpu_fence(0u64, 0u64)
         let _ = font(0u64, 0u64, b, 0u64)
         let _ = field_offsets(0u64, b, 0.0f32, 0u64, u, mut f)

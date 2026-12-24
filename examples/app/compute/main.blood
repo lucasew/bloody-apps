@@ -1,0 +1,196 @@
+// Compute: Vulkan compute shader writing an 800x600 RGBA image, uploaded through pkg/ui.
+// Port of lewkit's examples/app/compute to pure-Blood dynamic Vulkan FFI.
+namespace examples_compute
+
+const FALLBACK_TITLE: str = "Vulkan Compute"
+
+@derive(Eq, Show, Copy) pub enum Msg { Quit }
+
+@derive(Copy) pub struct State {
+    image: ui.ImageId = ui.ImageId { raw: 0u32 }
+    frames: u64 = 0u64
+    fallback: bool = false
+}
+
+fn fit_w4x3(avail_w: f32, avail_h: f32) -> f32 {
+    let by_w = if avail_w > 1.0 { avail_w } else { 1.0 }
+    let by_h = if avail_h > 1.0 { avail_h * 4.0 / 3.0 } else { 1.0 }
+    std.f32.min(by_w, by_h)
+}
+
+impl ui.App<Msg> for State {
+    fn draw(s: State, mut v: ui.View<Msg>) {
+        let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+        let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+        let avail_w = v.width() - 24.0
+        let avail_h = v.height() - 96.0
+        let img_w = fit_w4x3(avail_w, avail_h)
+        let img_h = img_w * 0.75
+        v.col("root", ui.Box { gap: 8.0, style: pad }) { mut v =>
+            v.key(.Escape, ui.Mods {}, Msg.Quit)
+            v.text("title", FALLBACK_TITLE, title)
+            if s.fallback {
+                v.text("meta", "Vulkan device unavailable", ui.StyleId.none())
+            } else {
+                v.text("meta", "frame ${s.frames} · 800x600 RGBA · 100x75x1", ui.StyleId.none())
+                v.image("frame", ui.Size { w: img_w, h: img_h }, s.image)
+            }
+        }
+    }
+
+    fn on(mut _s: State, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            Msg.Quit => cmds.quit()
+        }
+    }
+}
+
+fn put_u32_le(mut b: buf<u8>, off: u64, v: u32) {
+    std.buf.set(mut b, off, (v & 0xFFu32).to_u8())
+    std.buf.set(mut b, off + 1u64, ((v >> 8u32) & 0xFFu32).to_u8())
+    std.buf.set(mut b, off + 2u64, ((v >> 16u32) & 0xFFu32).to_u8())
+    std.buf.set(mut b, off + 3u64, ((v >> 24u32) & 0xFFu32).to_u8())
+}
+
+fn compute_frame(
+    dev: u64,
+    shader: u64,
+    params_buf: u64,
+    pixel_buf: u64,
+    mut pixels: buf<u8>,
+    frame: u64,
+    t: f32,
+) -> bool needs { std.Unsafe, vulkan.VkSys, vulkan.VkCall } {
+    let params: buf<u8> = std.buf.filled<u8>(16u64, 0u8)
+    put_u32_le(mut params, 0u64, PIXEL_W.to_u32())
+    put_u32_le(mut params, 4u64, PIXEL_H.to_u32())
+    put_u32_le(mut params, 8u64, std.f32.to_bits(t))
+    put_u32_le(mut params, 12u64, frame.to_u32())
+    if !vulkan.buffer_write(params_buf, std.buf.view_of(params)) { return false }
+    if !vulkan.run(
+        dev,
+        shader,
+        [pixel_buf, params_buf],
+        [],
+        PIXEL_W / WORKGROUP_W,
+        PIXEL_H / WORKGROUP_H,
+        1u64,
+    ) {
+        return false
+    }
+    let dst: [u8] = std.buf.slice_u8_mut(mut pixels, 0u64, PIXEL_W * PIXEL_H * 4u64)
+    vulkan.buffer_read(pixel_buf, mut dst)
+}
+
+fn fallback_loop(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
+    let st = State { fallback: true }
+    let w = ui.Scene.open<Msg>(64u64, 800.0, 640.0)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        16,
+        ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+    )
+    let text = ui.OutlineText { advance: 8.5 }
+    w.invalidate()
+    let kind = w.step(st, mut sh, text)
+    if !(kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut w, kind, w.wants_frame())
+    }
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+            sh.poll_inputs(80u64, mut into, mut w, mut st, text)
+        }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            provide { ui.WindowHost } {
+                run_compute()
+            }
+        }
+    }
+}
+
+fn run_compute() -> u8 needs { std.Unsafe, vulkan.VkSys, vulkan.VkCall, ui.WindowHost } {
+    let sh = ui.Window.open(800.0, 640.0, FALLBACK_TITLE, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    let dev = vulkan.open()
+    let params_buf = 0u64
+    let pixel_buf = 0u64
+    let shader = 0u64
+    let st = State {}
+    let pixels: buf<u8> = std.buf.filled<u8>(PIXEL_W * PIXEL_H * 4u64, 0u8)
+    let compute_ok = false
+    if dev != 0u64 {
+        params_buf = vulkan.buffer_new(dev, 16u64)
+        pixel_buf = vulkan.buffer_new(dev, PIXEL_W * PIXEL_H * 4u64)
+        shader = vulkan.shader_new(dev, COMPUTE_SPIRV, 2u64, 0u64)
+        compute_ok = params_buf != 0u64 && pixel_buf != 0u64 && shader != 0u64
+        if compute_ok {
+            compute_ok = compute_frame(dev, shader, params_buf, pixel_buf, mut pixels, 0u64, 0.0f32)
+        }
+    }
+    if compute_ok {
+        let img = sh.upload_image(std.buf.view_of(pixels), PIXEL_W, PIXEL_H)
+        if img.is_none() {
+            compute_ok = false
+        } else {
+            st = State { image: img, frames: 0u64, fallback: false }
+        }
+    }
+    if !compute_ok {
+        let _ = fallback_loop(mut sh)
+        vulkan.shader_free(shader)
+        vulkan.buffer_free(pixel_buf)
+        vulkan.buffer_free(params_buf)
+        vulkan.close(dev)
+        return 3u8
+    }
+    let start_ns = std.perf.now_ns()
+    let w = ui.Scene.open<Msg>(64u64, 800.0, 640.0)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        16,
+        ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+    )
+    let text = ui.OutlineText { advance: 8.5 }
+    w.invalidate()
+    let kind = w.step(st, mut sh, text)
+    if !(kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut w, kind, w.wants_frame())
+    }
+    let frame = 0u64
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+            sh.poll_inputs(80u64, mut into, mut w, mut st, text)
+        }
+        if !open { break }
+        frame += 1u64
+        let now = std.perf.now_ns()
+        let elapsed_ns = if now >= start_ns { now - start_ns } else { 0u64 }
+        let t = (elapsed_ns % 60_000_000_000u64).to_f32() / 1_000_000_000.0f32
+        if compute_frame(dev, shader, params_buf, pixel_buf, mut pixels, frame, t) {
+            let next_img = sh.replace_image(st.image, std.buf.view_of(pixels), PIXEL_W, PIXEL_H)
+            if !next_img.is_none() {
+                st.image = next_img
+                st.frames = frame
+            }
+        }
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+    }
+    sh.close()
+    vulkan.shader_free(shader)
+    vulkan.buffer_free(pixel_buf)
+    vulkan.buffer_free(params_buf)
+    vulkan.close(dev)
+    0u8
+}

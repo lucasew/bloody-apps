@@ -12,6 +12,8 @@ Native Blood UI apps modelled after lewkit's `examples/app` demos. Each director
 | `editor` | Multi-line UTF-8 buffer editor with caret, line gutter, tap-to-place caret, and live stats |
 | `chess` | 2D chess board against a deterministic CPU with legal-move highlighting |
 | `tasks` | Three progress bars advanced on a timer |
+| `compute` | Vulkan compute shader output uploaded as a live `pkg/ui` image |
+| `deadzone` | Hue-cycling box filling only the alive box over a black window |
 
 ## Run an example
 

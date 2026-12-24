@@ -27,6 +27,10 @@ pub struct ClipRect { pub b: [u8; 32] }
 @repr(C) @derive(Copy)
 pub struct QuadInst { pub b: [u8; 80] }
 @repr(C) @derive(Copy)
+pub struct TriInst { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
+pub struct ImageInst { pub b: [u8; 64] }
+@repr(C) @derive(Copy)
 pub struct TextRun { pub b: [u8; 64] }
 @repr(C) @derive(Copy)
 pub struct DisplayMetrics { pub b: [u8; 64] }
@@ -189,7 +193,7 @@ pub fn wait_ms(wait_ms: u64) { provide { Sys } { sleep_ms(wait_ms) } }
 fn sleep_ms(wait_ms: u64) needs { Sys } { @SLEEP_BODY@ }
 
 @c_fn("blood_ui_present_frame")
-pub fn present_frame(host: u64, quads: [QuadInst], tris: [u8], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [u8], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
+pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [ImageInst], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
     let _ = (host, quads, tris, icons, runs, text_bytes, strokes, images, clips, flags, sidebar_w_milli)
     1u64
 }
