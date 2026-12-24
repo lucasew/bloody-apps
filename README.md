@@ -158,7 +158,7 @@ mode links cleanly.
 
 ## Examples
 
-Eight native Blood UI examples live under `examples/app`: `basic`, `counter`, `ticker`, `elm`, `notepad`, `editor`, `chess`, and `tasks`. They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. `editor` edits a single UTF-8 buffer with embedded newlines, while `chess` projects a low-poly 3D board through `pkg/ui` triangles. Run `mise run examples` to lock and check them all, build any app with `bloody-apps build`, or see `examples/app/README.md` for running and packaging one.
+Thirty-eight native Blood UI examples live under `examples/app`, covering every lewkit `examples/app` target: `basic`, `counter`, `ticker`, `elm`, `notepad`, `editor`, `chess`, `tasks`, `compute`, `deadzone`, workflow/task demos (`lines`, `loop`, `many`, `map`, `nested`, `plain`, `rsync`, `tree`), graphics (`scroll`, `triangle`, `fractal`, `perlin`, `dvd`, `duck`), and UI/web/host/media demos (`welcome`, `tray`, `filedialog`, `webview`, `spa`, `site`, `astro`, `zip`, `host`, `drivers`, `inbox`, `gemini`, `sound`, `music`). They mirror the spirit of lewkit's `examples/app` demos using `pkg/ui`. `editor` edits a single UTF-8 buffer with embedded newlines, `chess` projects a low-poly 3D board through `pkg/ui` triangles, `compute` runs a pure-Blood Vulkan compute shader and uploads its pixels to a live image, and `deadzone` fills only the usable box over a black window. Run `mise run examples` to lock and check them all, build any app with `bloody-apps build`, or see `examples/app/README.md` for running and packaging one.
 
 ## Source map
 
