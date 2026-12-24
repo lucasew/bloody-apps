@@ -9,6 +9,7 @@ Native Blood UI apps modelled after lewkit's `examples/app` demos. Each director
 | `ticker` | Timer via `ui.Cmds.after` adding one every second |
 | `elm` | Two buttons that add and subtract an integer |
 | `notepad` | Editable in-memory text buffer with character count |
+| `editor` | Multi-line UTF-8 buffer editor with caret, line gutter, tap-to-place caret, and live stats |
 | `tasks` | Three progress bars advanced on a timer |
 
 ## Run an example

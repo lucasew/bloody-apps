@@ -1,0 +1,328 @@
+// Editor: a real multi-line text buffer built on pkg/ui.
+// The document is one UTF-8 buffer with embedded newlines and a byte caret.
+// A hidden focused field supplies platform IME input and key bindings; the
+// buffer itself is rendered by line with a gutter, caret marker and live stats.
+namespace examples_editor
+
+@derive(Eq, Show) pub enum Msg {
+    Input { value: str }
+    Enter
+    Backspace
+    ForwardDelete
+    Left
+    Right
+    Up
+    Down
+    Home
+    End
+    Clear
+    TapCaret { at: u64 }
+}
+
+pub struct State {
+    body: str = "Multi-line editor\nEdit the buffer with the keyboard.\nTap any line to move the caret.\nPress Enter for a new line."
+    caret: u64 = 0
+    proxy: str = ""
+}
+
+fn initial_state() -> State {
+    let s = State {}
+    s.caret = s.body.len
+    s
+}
+
+fn input_field_id() -> ui.Id {
+    ui.key("root").child("actions").child("input")
+}
+
+fn clamp_at(at: u64, len: u64) -> u64 {
+    if at > len { len } else { at }
+}
+
+fn prev_boundary(body: str, at: u64) -> u64 {
+    if at == 0u64 { return 0u64 }
+    let i = at - 1u64
+    while i > 0u64 && (body.byte(i) & 0xC0u8) == 0x80u8 { i -= 1u64 }
+    i
+}
+
+fn next_boundary(body: str, at: u64) -> u64 {
+    if at >= body.len { return body.len }
+    let i = at + 1u64
+    while i < body.len && (body.byte(i) & 0xC0u8) == 0x80u8 { i += 1u64 }
+    i
+}
+
+fn snap_boundary(body: str, at: u64) -> u64 {
+    let i = clamp_at(at, body.len)
+    while i > 0u64 && i < body.len && (body.byte(i) & 0xC0u8) == 0x80u8 { i -= 1u64 }
+    i
+}
+
+fn insert_at(body: str, at: u64, text: str) -> str {
+    let out: str = ""
+    std.text.reserve(mut out, body.len + text.len)
+    out.push(body[0u64..at])
+    out.push(text)
+    out.push(body[at..body.len])
+    out
+}
+
+fn delete_range(body: str, lo: u64, hi: u64) -> str {
+    let out: str = ""
+    if hi <= lo { return body.clone() }
+    std.text.reserve(mut out, body.len - (hi - lo))
+    out.push(body[0u64..lo])
+    out.push(body[hi..body.len])
+    out
+}
+
+fn line_bounds(body: str, at: u64) -> (u64, u64) {
+    let c = clamp_at(at, body.len)
+    let start = c
+    while start > 0u64 && body.byte(start - 1u64) != 10u8 { start -= 1u64 }
+    let end = c
+    while end < body.len && body.byte(end) != 10u8 { end += 1u64 }
+    (start, end)
+}
+
+fn column_chars(body: str, start: u64, at: u64) -> u64 {
+    let n = 0u64
+    let p = start
+    while p < at && p < body.len {
+        p = next_boundary(body, p)
+        n += 1u64
+    }
+    n
+}
+
+fn advance_chars(body: str, start: u64, end: u64, count: u64) -> u64 {
+    let p = start
+    let n = 0u64
+    while p < end && n < count {
+        p = next_boundary(body, p)
+        n += 1u64
+    }
+    if p > end { end } else { p }
+}
+
+fn body_stats(body: str) -> (u64, u64, u64) {
+    let lines = 1u64
+    let words = 0u64
+    let chars = 0u64
+    let in_word = false
+    let at = 0u64
+    while at < body.len {
+        let d = std.text.decode_char(body, at)
+        at += d.len
+        chars += 1u64
+        let space = d.c == 32u32 || d.c == 9u32 || d.c == 10u32 || d.c == 13u32
+        if d.c == 10u32 { lines += 1u64 }
+        if space {
+            in_word = false
+        } else if !in_word {
+            words += 1u64
+            in_word = true
+        }
+    }
+    (lines, words, chars)
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let dark = ui.Theme.dark()
+    let root = v.style(ui.Style { pad: ui.Insets.all(16.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let hint = v.style(ui.Style { color: .Some(dark.muted) })
+    let gutter = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, ui.FACE_MEDIUM, .Right)
+        color: .Some(dark.muted)
+    })
+    let mono = ui.Font.sized(14.0, ui.FACE_MONO)
+    let text_st = v.style(ui.Style { font: mono, color: .Some(dark.text) })
+    let row_st = v.style(ui.Style { radius: 4.0 })
+    let active_row_st = v.style(ui.Style {
+        radius: 4.0
+        bg: .Some(ui.Color.srgb(34u8, 34u8, 40u8, 1.0))
+    })
+    let (lines, words, chars) = body_stats(s.body)
+    let cell_w = v.measure_text("M", mono)
+    let adv = if cell_w > 1.0 && cell_w < 40.0 { cell_w } else { 8.4 }
+    v.col("root", ui.Box { gap: 10.0, style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.row("head", ui.Box { gap: 8.0, align: .Center, w: .Fill }) { mut v =>
+            v.text("title", "Editor", title)
+            v.space()
+            v.text("stats", "${lines} lines / ${words} words / ${chars} chars", hint)
+        }
+        v.scroll("editor", ui.Box { gap: 2.0, w: .Fill, h: .Fill }, |mut v| {
+            let start = 0u64
+            let line_no = 1u64
+            while start <= s.body.len {
+                let end = start
+                while end < s.body.len && s.body.byte(end) != 10u8 { end += 1u64 }
+                let line = s.body[start..end]
+                let active = s.caret >= start && s.caret <= end
+                let display = if active {
+                    let local = s.caret - start
+                    let out = ""
+                    out.push(line[0u64..local])
+                    out.push("|")
+                    out.push(line[local..line.len])
+                    out
+                } else if line.len == 0u64 {
+                    " "
+                } else {
+                    line
+                }
+                v.row("row-${line_no}", ui.Box {
+                    gap: 8.0
+                    align: .Center
+                    w: .Fill
+                    pad: ui.Insets.xy(4.0, 1.0)
+                    style: if active { active_row_st } else { row_st }
+                }) { mut v =>
+                    v.text_box("num-${line_no}", "${line_no}", .Fixed { pt: 28.0 }, .Fixed { pt: 24.0 }, gutter)
+                    v.text_box("text-${line_no}", display, .Fill, .Fixed { pt: 24.0 }, text_st)
+                    v.on_input(|move ev| match ev.kind {
+                        ui.InputKind.Down { button: ui.Button.Left, clicks: _ } => {
+                            let raw = if ev.x > 0.0 { (ev.x / adv).to_u64() } else { 0u64 }
+                            let off = if raw > line.len { line.len } else { raw }
+                            ui.Reply.Send(Msg.TapCaret { at: start + off })
+                        }
+                        _ => ui.Reply.Pass
+                    })
+                }
+                if end >= s.body.len { break }
+                start = end + 1u64
+                line_no += 1u64
+            }
+        })
+        v.row("actions", ui.Box { gap: 6.0, align: .Center, w: .Fill }) { mut v =>
+            ui.kit.button(mut v, "left", "Left", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }, .Dark, Msg.Left)
+            ui.kit.button(mut v, "right", "Right", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }, .Dark, Msg.Right)
+            ui.kit.button(mut v, "enter", "Enter", ui.kit.ButtonStyle { kind: .Primary, size: .Sm, radius: 6.0 }, .Dark, Msg.Enter)
+            ui.kit.button(mut v, "backspace", "Backspace", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }, .Dark, Msg.Backspace)
+            ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: 6.0 }, .Dark, Msg.Clear)
+            v.space()
+            v.text("tip", "Tap the buffer to type", hint)
+            let pid = v.scope_id().child("input")
+            let proxy_st = v.style(ui.Style {
+                opacity: 0.01
+                bg: .Some(ui.Color.clear())
+                color: .Some(ui.Color.clear())
+                pad: ui.Insets.zero()
+                radius: 0.0
+                focus_for: pid
+            })
+            v.field("input", " ", s.proxy, ui.FieldSpec {
+                w: .Fixed { pt: 1.0 }
+                h: .Fixed { pt: 1.0 }
+                font: .Some(ui.Font.sized(1.0, ui.FACE_REGULAR))
+                style: proxy_st
+            }, |move value| Msg.Input { value })
+            v.on_key(.Enter, ui.Mods {}, Msg.Enter)
+            v.on_key(.Backspace, ui.Mods {}, Msg.Backspace)
+            v.on_key(.Delete, ui.Mods {}, Msg.ForwardDelete)
+            v.on_key(.Left, ui.Mods {}, Msg.Left)
+            v.on_key(.Right, ui.Mods {}, Msg.Right)
+            v.on_key(.Up, ui.Mods {}, Msg.Up)
+            v.on_key(.Down, ui.Mods {}, Msg.Down)
+            v.on_key(.Home, ui.Mods {}, Msg.Home)
+            v.on_key(.End, ui.Mods {}, Msg.End)
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        Msg.Input { value } => {
+            if value.len > 0u64 {
+                let at = clamp_at(s.caret, s.body.len)
+                let next = insert_at(s.body, at, value)
+                s.body = next
+                s.caret = at + value.len
+            }
+        }
+        Msg.Enter => {
+            let at = clamp_at(s.caret, s.body.len)
+            let next = insert_at(s.body, at, "\n")
+            s.body = next
+            s.caret = at + 1u64
+            cmds.focus(input_field_id())
+        }
+        Msg.Backspace => {
+            if s.caret > 0u64 {
+                let at = clamp_at(s.caret, s.body.len)
+                let prev = prev_boundary(s.body, at)
+                let next = delete_range(s.body, prev, at)
+                s.body = next
+                s.caret = prev
+            }
+            cmds.focus(input_field_id())
+        }
+        Msg.ForwardDelete => {
+            let at = clamp_at(s.caret, s.body.len)
+            if at < s.body.len {
+                let next_at = next_boundary(s.body, at)
+                let next = delete_range(s.body, at, next_at)
+                s.body = next
+                s.caret = at
+            }
+            cmds.focus(input_field_id())
+        }
+        Msg.Left => {
+            s.caret = prev_boundary(s.body, clamp_at(s.caret, s.body.len))
+            cmds.focus(input_field_id())
+        }
+        Msg.Right => {
+            s.caret = next_boundary(s.body, clamp_at(s.caret, s.body.len))
+            cmds.focus(input_field_id())
+        }
+        Msg.Up => {
+            let at = clamp_at(s.caret, s.body.len)
+            let (start, _end) = line_bounds(s.body, at)
+            if start > 0u64 {
+                let col = column_chars(s.body, start, at)
+                let (pstart, pend) = line_bounds(s.body, start - 1u64)
+                s.caret = advance_chars(s.body, pstart, pend, col)
+            }
+            cmds.focus(input_field_id())
+        }
+        Msg.Down => {
+            let at = clamp_at(s.caret, s.body.len)
+            let (start, end) = line_bounds(s.body, at)
+            if end < s.body.len {
+                let col = column_chars(s.body, start, at)
+                let (nstart, nend) = line_bounds(s.body, end + 1u64)
+                s.caret = advance_chars(s.body, nstart, nend, col)
+            }
+            cmds.focus(input_field_id())
+        }
+        Msg.Home => {
+            let at = clamp_at(s.caret, s.body.len)
+            let (start, _end) = line_bounds(s.body, at)
+            s.caret = start
+            cmds.focus(input_field_id())
+        }
+        Msg.End => {
+            let at = clamp_at(s.caret, s.body.len)
+            let (_start, end) = line_bounds(s.body, at)
+            s.caret = end
+            cmds.focus(input_field_id())
+        }
+        Msg.Clear => {
+            s.body = ""
+            s.caret = 0u64
+            cmds.focus(input_field_id())
+        }
+        Msg.TapCaret { at } => {
+            s.caret = snap_boundary(s.body, at)
+            cmds.focus(input_field_id())
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.app.run("Editor", 640.0, 480.0, initial_state(), draw, on)
+    }
+}
