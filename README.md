@@ -138,6 +138,8 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
   system-bar/cutout/IME dead-zone insets, and soft-keyboard text input (including Enter and
   backspace key events). The Linux host uses a pure-Blood X11/Cairo WindowHost over dynamic
   FFI (runs under X11 and Sway/Xwayland; needs `libX11.so.6` and `libcairo.so.2` at runtime).
+  Frames render to an offscreen X11 pixmap and are swapped to the window with `XCopyArea`
+  (double-buffered) to avoid flicker.
   Windows remains a linkage-complete stub until a native WindowHost lands. Use `--binary`,
   `--lib`, and `--app` to package real native binaries produced on each platform.
 - Windows `.exe` packaging copies the Blood binary; icon/version resource stamping

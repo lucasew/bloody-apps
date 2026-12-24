@@ -52,6 +52,7 @@ pub extern service XCall {
     @indirect fn x5(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64;
     @indirect fn x6(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64;
     @indirect fn x9(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64) -> u64;
+    @indirect fn x10(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64, a10: u64) -> u64;
 }
 
 pub extern service CairoCall {
@@ -83,6 +84,7 @@ const S_DISPLAY: u64 = 0u64
 const S_SCREEN: u64 = 1u64
 const S_WIN: u64 = 2u64
 const S_VISUAL: u64 = 3u64
+const S_PIXMAP: u64 = 4u64
 const S_SURF: u64 = 5u64
 const S_CR: u64 = 6u64
 const S_W: u64 = 7u64
@@ -92,6 +94,8 @@ const S_VISIBLE: u64 = 10u64
 const S_EVLEN: u64 = 11u64
 const S_WM_DELETE: u64 = 12u64
 const S_ATOM_PROTO: u64 = 13u64
+const S_GC: u64 = 14u64
+const S_DEPTH: u64 = 15u64
 const S_IMG_BASE: u64 = 180u64
 const S_IMG_SLOTS: u64 = 4u64
 const S_IMG_STRIDE: u64 = 6u64
@@ -115,6 +119,12 @@ const F_XPROTO: u64 = 79u64
 const F_XKEYSYM: u64 = 80u64
 const F_XLOOKUPSTR: u64 = 81u64
 const F_XRESIZE: u64 = 82u64
+const F_XDEPTH: u64 = 83u64
+const F_XPIXMAP: u64 = 84u64
+const F_XCREATEGC: u64 = 85u64
+const F_XCOPYAREA: u64 = 86u64
+const F_XFREEPIXMAP: u64 = 87u64
+const F_XFREEGC: u64 = 88u64
 
 const F_CXSURF: u64 = 100u64
 const F_CCREATE: u64 = 101u64
@@ -285,6 +295,12 @@ fn load_x11(host: u64, lib: u64) -> bool needs { std.Unsafe, LinuxSys } {
         && load_fn(host, lib, F_XKEYSYM, std.ffi.cstr_static("XLookupKeysym"))
         && load_fn(host, lib, F_XLOOKUPSTR, std.ffi.cstr_static("XLookupString"))
         && load_fn(host, lib, F_XRESIZE, std.ffi.cstr_static("XResizeWindow"))
+        && load_fn(host, lib, F_XDEPTH, std.ffi.cstr_static("XDefaultDepth"))
+        && load_fn(host, lib, F_XPIXMAP, std.ffi.cstr_static("XCreatePixmap"))
+        && load_fn(host, lib, F_XCREATEGC, std.ffi.cstr_static("XCreateGC"))
+        && load_fn(host, lib, F_XCOPYAREA, std.ffi.cstr_static("XCopyArea"))
+        && load_fn(host, lib, F_XFREEPIXMAP, std.ffi.cstr_static("XFreePixmap"))
+        && load_fn(host, lib, F_XFREEGC, std.ffi.cstr_static("XFreeGC"))
 }
 
 fn load_cairo(host: u64, lib: u64) -> bool needs { std.Unsafe, LinuxSys } {
@@ -374,6 +390,43 @@ fn push_ev(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { std.Unsafe }
     s(host, S_EVLEN, n + 1u64)
 }
 
+fn destroy_backing(host: u64) needs { std.Unsafe, XCall } {
+    let cr = g(host, S_CR)
+    if cr != 0u64 {
+        let _ = XCall.x1(g(host, F_CDESTROY), cr)
+        s(host, S_CR, 0u64)
+    }
+    let surf = g(host, S_SURF)
+    if surf != 0u64 {
+        let _ = XCall.x1(g(host, F_CSDESTROY), surf)
+        s(host, S_SURF, 0u64)
+    }
+    let px = g(host, S_PIXMAP)
+    let disp = g(host, S_DISPLAY)
+    if px != 0u64 && disp != 0u64 {
+        let _ = XCall.x2(g(host, F_XFREEPIXMAP), disp, px)
+        s(host, S_PIXMAP, 0u64)
+    }
+}
+
+fn create_backing(host: u64, w: u64, h: u64) -> bool needs { std.Unsafe, XCall, CairoCall } {
+    let disp = g(host, S_DISPLAY)
+    let win = g(host, S_WIN)
+    let depth = g(host, S_DEPTH)
+    let px = XCall.x5(g(host, F_XPIXMAP), disp, win, w, h, depth)
+    if px == 0u64 { return false }
+    s(host, S_PIXMAP, px)
+    let surf = XCall.x5(g(host, F_CXSURF), disp, px, g(host, S_VISUAL), w, h)
+    if surf == 0u64 { return false }
+    s(host, S_SURF, surf)
+    let cr = XCall.x1(g(host, F_CCREATE), surf)
+    if cr == 0u64 { return false }
+    s(host, S_CR, cr)
+    s(host, S_W, w)
+    s(host, S_H, h)
+    true
+}
+
 fn process_x(host: u64) needs { std.Unsafe, XCall, CairoCall } {
     let display = g(host, S_DISPLAY)
     if display == 0u64 { return }
@@ -386,12 +439,8 @@ fn process_x(host: u64) needs { std.Unsafe, XCall, CairoCall } {
             let nw = rd_i32(ev + 56u64)
             let nh = rd_i32(ev + 60u64)
             if nw > 1 && nh > 1 && (nw.to_u64() != g(host, S_W) || nh.to_u64() != g(host, S_H)) {
-                s(host, S_W, nw.to_u64())
-                s(host, S_H, nh.to_u64())
-                let surf = g(host, S_SURF)
-                if surf != 0u64 {
-                    let _ = XCall.x3(g(host, F_CSETSIZE), surf, nw.to_u64(), nh.to_u64())
-                }
+                destroy_backing(host)
+                let _ = create_backing(host, nw.to_u64(), nh.to_u64())
                 push_ev(host, 2u32, 0u32, nw * 16, nh * 16)
             }
         } else if ty == 12u32 {
@@ -938,14 +987,11 @@ fn setup_host(host: u64, w: u64, h: u64, title: [u8]) -> bool needs { std.Unsafe
     let _ = XCall.x4(g(host, F_XPROTO), display, win, proto_slot, 1u64)
     let _ = XCall.x2(g(host, F_XMAP), display, win)
     let _ = XCall.x1(g(host, F_XFLUSH), display)
-    let surf = XCall.x5(g(host, F_CXSURF), display, win, visual, w, h)
-    if surf == 0u64 { return false }
-    s(host, S_SURF, surf)
-    let cr = XCall.x1(g(host, F_CCREATE), surf)
-    if cr == 0u64 { return false }
-    s(host, S_CR, cr)
-    s(host, S_W, w)
-    s(host, S_H, h)
+    let gc = XCall.x4(g(host, F_XCREATEGC), display, win, 0u64, 0u64)
+    if gc == 0u64 { return false }
+    s(host, S_GC, gc)
+    s(host, S_DEPTH, XCall.x2(g(host, F_XDEPTH), display, screen.to_u64()))
+    if !create_backing(host, w, h) { return false }
     s(host, S_VISIBLE, 1u64)
     true
 }
@@ -991,12 +1037,14 @@ pub fn close_win(host: u64) -> u64 {
                 if host == 0u64 { return 0u64 }
                 if g(host, S_CLOSED) != 0u64 { return 0u64 }
                 s(host, S_CLOSED, 1u64)
-                let cr = g(host, S_CR)
-                let surf = g(host, S_SURF)
-                if cr != 0u64 { let _ = XCall.x1(g(host, F_CDESTROY), cr); s(host, S_CR, 0u64) }
-                if surf != 0u64 { let _ = XCall.x1(g(host, F_CSDESTROY), surf); s(host, S_SURF, 0u64) }
+                destroy_backing(host)
                 let disp = g(host, S_DISPLAY)
                 let win = g(host, S_WIN)
+                let gc = g(host, S_GC)
+                if disp != 0u64 && gc != 0u64 {
+                    let _ = XCall.x2(g(host, F_XFREEGC), disp, gc)
+                    s(host, S_GC, 0u64)
+                }
                 if disp != 0u64 && win != 0u64 {
                     let _ = XCall.x2(g(host, F_XDESTROY), disp, win)
                     let _ = XCall.x1(g(host, F_XFLUSH), disp)
@@ -1171,7 +1219,14 @@ pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8],
             while ri < runs.len { draw_text(host, cr, runs[ri].b, clips, clips.len, text_bytes); ri += 1u64 }
             let _ = XCall.x1(g(host, F_CRESTORE), cr)
             let _ = XCall.x1(g(host, F_CFLUSH), surf)
-            let _ = XCall.x1(g(host, F_XFLUSH), g(host, S_DISPLAY))
+            let disp = g(host, S_DISPLAY)
+            let px = g(host, S_PIXMAP)
+            let win = g(host, S_WIN)
+            let gc = g(host, S_GC)
+            if disp != 0u64 && px != 0u64 && win != 0u64 && gc != 0u64 {
+                let _ = XCall.x10(g(host, F_XCOPYAREA), disp, px, win, gc, 0u64, 0u64, g(host, S_W), g(host, S_H), 0u64, 0u64)
+            }
+            let _ = XCall.x1(g(host, F_XFLUSH), disp)
             let _ = (cw, ch)
             1u64
         }
