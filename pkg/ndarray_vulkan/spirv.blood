@@ -1,0 +1,458 @@
+namespace ndarray_vulkan
+
+struct B {
+    words: Vec<u32>,
+    consts: Vec<u32>,
+    globals: Vec<u32>,
+    body: Vec<u32>,
+    next: u32,
+}
+
+fn B.id(mut b: B) -> u32 {
+    let id = b.next
+    b.next += 1u32
+    id
+}
+
+fn push_inst(mut v: Vec<u32>, op: u32, args: [u32]) {
+    v.push(((1u32 + args.len.to_u32()) << 16u32) | op)
+    for a in args { v.push(a) }
+}
+
+fn B.const32(mut b: B, ty: u32, bits: u32) -> u32 {
+    let id = b.id()
+    push_inst(mut b.consts, 43u32, [ty, id, bits])
+    id
+}
+
+fn B.inst(mut b: B, op: u32, args: [u32]) {
+    push_inst(mut b.body, op, args)
+}
+
+fn scalar_type(dt: ndarray.DType, i32_t: u32, f32_t: u32) -> u32 {
+    match dt {
+        ndarray.DType.F32 => f32_t,
+        _ => i32_t,
+    }
+}
+
+fn emit_un(op: u32, ty: u32, result_ty: u32, a: u32, mut b: B) -> u32 {
+    let id = b.id()
+    b.inst(op, [ty, id, a])
+    id
+}
+
+fn emit_bin(op: u32, ty: u32, a: u32, c: u32, mut b: B) -> u32 {
+    let id = b.id()
+    b.inst(op, [ty, id, a, c])
+    id
+}
+
+fn emit_ext(set: u32, ext_op: u32, ty: u32, a: u32, mut b: B) -> u32 {
+    let id = b.id()
+    b.inst(12u32, [ty, id, set, ext_op, a])
+    id
+}
+
+fn emit_select(ty: u32, cond: u32, a: u32, c: u32, mut b: B) -> u32 {
+    let id = b.id()
+    b.inst(169u32, [ty, id, cond, a, c])
+    id
+}
+
+fn bool_to_i32(cond: u32, bool_t: u32, i32_t: u32, mut b: B) -> u32 {
+    let one = b.const32(i32_t, 1u32)
+    let zero = b.const32(i32_t, 0u32)
+    emit_select(i32_t, cond, one, zero, mut b)
+}
+
+fn nonzero_i32(v: u32, bool_t: u32, i32_t: u32, mut b: B) -> u32 {
+    let zero = b.const32(i32_t, 0u32)
+    let id = b.id()
+    b.inst(171u32, [bool_t, id, v, zero])
+    id
+}
+
+fn clamp_u8(v: u32, bool_t: u32, i32_t: u32, mut b: B) -> u32 {
+    let z = b.const32(i32_t, 0u32)
+    let hi = b.const32(i32_t, 255u32)
+    let lt = b.id()
+    b.inst(177u32, [bool_t, lt, v, z])
+    let lo_sel = emit_select(i32_t, lt, z, v, mut b)
+    let gt = b.id()
+    b.inst(173u32, [bool_t, gt, lo_sel, hi])
+    emit_select(i32_t, gt, hi, lo_sel, mut b)
+}
+
+fn cast_value(in_type: ndarray.DType, out_type: ndarray.DType, v: u32, bool_t: u32, i32_t: u32, f32_t: u32, mut b: B) -> u32 {
+    if in_type == out_type {
+        return v
+    }
+    match out_type {
+        ndarray.DType.F32 => {
+            if in_type == ndarray.DType.F32 {
+                v
+            } else {
+                emit_un(111u32, f32_t, f32_t, v, mut b)
+            }
+        },
+        ndarray.DType.I32 => {
+            if in_type == ndarray.DType.F32 {
+                emit_un(110u32, i32_t, i32_t, v, mut b)
+            } else {
+                v
+            }
+        },
+        ndarray.DType.U8 => {
+            let iv = if in_type == ndarray.DType.F32 {
+                emit_un(110u32, i32_t, i32_t, v, mut b)
+            } else {
+                v
+            }
+            clamp_u8(iv, bool_t, i32_t, mut b)
+        },
+    }
+}
+
+fn emit_alu(
+    op: ndarray.Op,
+    in_type: ndarray.DType,
+    out_type: ndarray.DType,
+    av: u32,
+    bv: u32,
+    cv: u32,
+    bool_t: u32,
+    i32_t: u32,
+    u32_t: u32,
+    f32_t: u32,
+    set: u32,
+    mut b: B,
+) -> u32 {
+    let _ = u32_t
+    let is_f32 = in_type == ndarray.DType.F32
+    match op {
+        ndarray.Op.Exp2 => emit_ext(set, 29u32, f32_t, av, mut b),
+        ndarray.Op.Log2 => emit_ext(set, 30u32, f32_t, av, mut b),
+        ndarray.Op.Sin => emit_ext(set, 13u32, f32_t, av, mut b),
+        ndarray.Op.Sqrt => emit_ext(set, 31u32, f32_t, av, mut b),
+        ndarray.Op.Recip => {
+            let one = b.const32(f32_t, 0x3F800000u32)
+            emit_bin(136u32, f32_t, one, av, mut b)
+        },
+        ndarray.Op.Neg => {
+            if is_f32 {
+                emit_un(127u32, f32_t, f32_t, av, mut b)
+            } else {
+                emit_un(126u32, i32_t, i32_t, av, mut b)
+            }
+        },
+        ndarray.Op.Cast => cast_value(in_type, out_type, av, bool_t, i32_t, f32_t, mut b),
+        ndarray.Op.Add => {
+            if is_f32 {
+                emit_bin(129u32, f32_t, av, bv, mut b)
+            } else {
+                emit_bin(128u32, i32_t, av, bv, mut b)
+            }
+        },
+        ndarray.Op.Mul => {
+            if is_f32 {
+                emit_bin(133u32, f32_t, av, bv, mut b)
+            } else {
+                emit_bin(132u32, i32_t, av, bv, mut b)
+            }
+        },
+        ndarray.Op.Idiv => {
+            let zero = b.const32(i32_t, 0u32)
+            let is_zero = b.id()
+            b.inst(170u32, [bool_t, is_zero, bv, zero])
+            let q = emit_bin(135u32, i32_t, av, bv, mut b)
+            emit_select(i32_t, is_zero, zero, q, mut b)
+        },
+        ndarray.Op.Mod => {
+            let zero = b.const32(i32_t, 0u32)
+            let is_zero = b.id()
+            b.inst(170u32, [bool_t, is_zero, bv, zero])
+            let r = emit_bin(138u32, i32_t, av, bv, mut b)
+            emit_select(i32_t, is_zero, zero, r, mut b)
+        },
+        ndarray.Op.Max => {
+            let lt = b.id()
+            if is_f32 {
+                b.inst(186u32, [bool_t, lt, av, bv])
+                emit_select(f32_t, lt, av, bv, mut b)
+            } else {
+                b.inst(173u32, [bool_t, lt, av, bv])
+                emit_select(i32_t, lt, av, bv, mut b)
+            }
+        },
+        ndarray.Op.CmpLt => {
+            let cmp = b.id()
+            if is_f32 {
+                b.inst(184u32, [bool_t, cmp, av, bv])
+            } else {
+                b.inst(177u32, [bool_t, cmp, av, bv])
+            }
+            bool_to_i32(cmp, bool_t, i32_t, mut b)
+        },
+        ndarray.Op.CmpNe => {
+            let cmp = b.id()
+            if is_f32 {
+                b.inst(183u32, [bool_t, cmp, av, bv])
+            } else {
+                b.inst(171u32, [bool_t, cmp, av, bv])
+            }
+            bool_to_i32(cmp, bool_t, i32_t, mut b)
+        },
+        ndarray.Op.Xor => emit_bin(198u32, i32_t, av, bv, mut b),
+        ndarray.Op.Shl => emit_bin(196u32, i32_t, av, bv, mut b),
+        ndarray.Op.Shr => emit_bin(195u32, i32_t, av, bv, mut b),
+        ndarray.Op.Or => emit_bin(197u32, i32_t, av, bv, mut b),
+        ndarray.Op.And => emit_bin(199u32, i32_t, av, bv, mut b),
+        ndarray.Op.Where => {
+            let cond = nonzero_i32(av, bool_t, i32_t, mut b)
+            let ty = scalar_type(out_type, i32_t, f32_t)
+            emit_select(ty, cond, bv, cv, mut b)
+        },
+        ndarray.Op.MultiplyAccumulate => {
+            if is_f32 {
+                let p = emit_bin(133u32, f32_t, av, bv, mut b)
+                emit_bin(129u32, f32_t, p, cv, mut b)
+            } else {
+                let p = emit_bin(132u32, i32_t, av, bv, mut b)
+                emit_bin(128u32, i32_t, p, cv, mut b)
+            }
+        },
+    }
+}
+
+/// Lower a compiled ndarray kernel to a SPIR-V 1.0 compute shader.
+/// Bindings: 0 = output storage buffer, 1..N = kernel inputs in order.
+/// All buffers are arrays of u32 words; U8 values use the low 8 bits.
+pub fn kernel_spirv(k: ndarray.Kernel) -> Vec<u32> {
+    let shape = k.shape()
+    let size = k.size()
+    let out_dtype = k.dtype()
+    let instrs = k.instrs()
+    let loads = k.loads()
+    let inputs = k.inputs()
+    let root = k.root()
+
+    let b = B {
+        words: Vec.new<u32>(),
+        consts: Vec.new<u32>(),
+        globals: Vec.new<u32>(),
+        body: Vec.new<u32>(),
+        next: 1u32,
+    }
+
+    let void_t = b.id()
+    let bool_t = b.id()
+    let i32_t = b.id()
+    let u32_t = b.id()
+    let f32_t = b.id()
+    let uvec3_t = b.id()
+    let arr_t = b.id()
+    let buf_t = b.id()
+    let ptr_buf_t = b.id()
+    let ptr_u32_t = b.id()
+    let ptr_in_t = b.id()
+    let fn_t = b.id()
+    let glsl = b.id()
+    let main_fn = b.id()
+    let lbl_entry = b.id()
+    let lbl_body = b.id()
+    let lbl_exit = b.id()
+    let gid_var = b.id()
+    let out_var = b.id()
+    let in_vars = Vec.new<u32>()
+    for _ in 0..inputs.len() { in_vars.push(b.id()) }
+
+    // Header: magic, SPIR-V 1.0, generator 0, bound patched at the end, schema 0.
+    b.words.push(0x07230203u32)
+    b.words.push(0x00010000u32)
+    b.words.push(0u32)
+    b.words.push(0u32)
+    b.words.push(0u32)
+
+    // Capability Shader
+    push_inst(mut b.words, 17u32, [1u32])
+    // OpExtInstImport "GLSL.std.450"
+    push_inst(mut b.words, 11u32, [glsl, 0x4C534C47u32, 0x6474732Eu32, 0x3035342Eu32, 0u32])
+    // MemoryModel Logical GLSL450
+    push_inst(mut b.words, 14u32, [0u32, 1u32])
+    // EntryPoint GLCompute main
+    push_inst(mut b.words, 15u32, [5u32, main_fn, 0x6E69616Du32, 0u32, gid_var])
+    // ExecutionMode LocalSize 128 1 1
+    push_inst(mut b.words, 16u32, [main_fn, 17u32, 128u32, 1u32, 1u32])
+
+    // Annotations: ArrayStride 4, BufferBlock, member 0 offset 0.
+    push_inst(mut b.words, 71u32, [arr_t, 6u32, 4u32])
+    push_inst(mut b.words, 71u32, [buf_t, 3u32])
+    push_inst(mut b.words, 72u32, [buf_t, 0u32, 35u32, 0u32])
+    // Builtin GlobalInvocationId
+    push_inst(mut b.words, 71u32, [gid_var, 11u32, 28u32])
+    // DescriptorSet 0 and Binding
+    push_inst(mut b.words, 71u32, [out_var, 34u32, 0u32])
+    push_inst(mut b.words, 71u32, [out_var, 33u32, 0u32])
+    for i in 0..in_vars.len() {
+        push_inst(mut b.words, 71u32, [in_vars[i], 34u32, 0u32])
+        push_inst(mut b.words, 71u32, [in_vars[i], 33u32, (i + 1u64).to_u32()])
+    }
+
+    // Types
+    push_inst(mut b.words, 19u32, [void_t])
+    push_inst(mut b.words, 20u32, [bool_t])
+    push_inst(mut b.words, 21u32, [i32_t, 32u32, 1u32])
+    push_inst(mut b.words, 21u32, [u32_t, 32u32, 0u32])
+    push_inst(mut b.words, 22u32, [f32_t, 32u32])
+    push_inst(mut b.words, 23u32, [uvec3_t, u32_t, 3u32])
+    push_inst(mut b.words, 29u32, [arr_t, u32_t])
+    push_inst(mut b.words, 30u32, [buf_t, arr_t])
+    push_inst(mut b.words, 32u32, [ptr_buf_t, 2u32, buf_t])
+    push_inst(mut b.words, 32u32, [ptr_u32_t, 2u32, u32_t])
+    push_inst(mut b.words, 32u32, [ptr_in_t, 1u32, uvec3_t])
+    push_inst(mut b.words, 33u32, [fn_t, void_t])
+
+    // Global variables (Uniform + BufferBlock storage buffers, Input builtin)
+    push_inst(mut b.globals, 59u32, [ptr_buf_t, out_var, 2u32])
+    for i in 0..in_vars.len() {
+        push_inst(mut b.globals, 59u32, [ptr_buf_t, in_vars[i], 2u32])
+    }
+    push_inst(mut b.globals, 59u32, [ptr_in_t, gid_var, 1u32])
+
+    let zero_u = b.const32(u32_t, 0u32)
+
+    // Function
+    b.inst(54u32, [void_t, main_fn, 0u32, fn_t])
+    b.inst(248u32, [lbl_entry])
+    let gid_vec = b.id()
+    b.inst(61u32, [uvec3_t, gid_vec, gid_var])
+    let gi = b.id()
+    b.inst(81u32, [u32_t, gi, gid_vec, 0u32])
+    let n_c = b.const32(u32_t, size.to_u32())
+    let oob = b.id()
+    b.inst(174u32, [bool_t, oob, gi, n_c])
+    // Selection merge to exit block; early return if gi >= n.
+    b.inst(247u32, [lbl_exit, 0u32])
+    b.inst(250u32, [oob, lbl_exit, lbl_body, 0u32, 0u32])
+    b.inst(248u32, [lbl_body])
+
+    let rank = shape.rank()
+    let strides = shape.strides()
+    let coords = Vec.new<u32>()
+    for d in 0..rank {
+        let dim = shape.dim(d)
+        if dim <= 1i64 {
+            coords.push(zero_u)
+        } else {
+            let stride_c = b.const32(u32_t, strides[d].to_u32())
+            let q = emit_bin(134u32, u32_t, gi, stride_c, mut b)
+            let dim_c = b.const32(u32_t, dim.to_u32())
+            let rem = emit_bin(137u32, u32_t, q, dim_c, mut b)
+            coords.push(rem)
+        }
+    }
+
+    let reg_ids = Vec.new<u32>()
+    let mut_ii = 0u64
+    while mut_ii < instrs.len() {
+        let ins = instrs[mut_ii]
+        let val = match ins.kind {
+            ndarray.InstrKind.Const => {
+                match ins.dtype {
+                    ndarray.DType.F32 => b.const32(f32_t, ins.bits),
+                    _ => b.const32(i32_t, ins.bits),
+                }
+            },
+            ndarray.InstrKind.Coord => {
+                if ins.axis >= coords.len() {
+                    zero_u
+                } else {
+                    coords[ins.axis]
+                }
+            },
+            ndarray.InstrKind.Load => {
+                let binding = 0u64
+                for j in 0..inputs.len() {
+                    if inputs[j].slot == ins.slot { binding = j; break }
+                }
+                let map = loads[ins.load]
+                let off = zero_u
+                for d in 0..rank {
+                    let m = map[d]
+                    if m != 0i64 {
+                        let mc = b.const32(u32_t, m.to_u32())
+                        let term = emit_bin(132u32, u32_t, coords[d], mc, mut b)
+                        off = emit_bin(128u32, u32_t, off, term, mut b)
+                    }
+                }
+                let ac = b.id()
+                b.inst(65u32, [ptr_u32_t, ac, in_vars[binding], zero_u, off])
+                let word = b.id()
+                b.inst(61u32, [u32_t, word, ac])
+                match ins.dtype {
+                    ndarray.DType.F32 => {
+                        let v = b.id()
+                        b.inst(124u32, [f32_t, v, word])
+                        v
+                    },
+                    ndarray.DType.I32 => {
+                        let v = b.id()
+                        b.inst(124u32, [i32_t, v, word])
+                        v
+                    },
+                    ndarray.DType.U8 => {
+                        let mask = b.const32(u32_t, 0xFFu32)
+                        let masked = emit_bin(199u32, u32_t, word, mask, mut b)
+                        let v = b.id()
+                        b.inst(124u32, [i32_t, v, masked])
+                        v
+                    },
+                }
+            },
+            ndarray.InstrKind.Alu => {
+                let av = if ins.a < reg_ids.len() { reg_ids[ins.a] } else { zero_u }
+                let bv = if ins.b < reg_ids.len() { reg_ids[ins.b] } else { zero_u }
+                let cv = if ins.c < reg_ids.len() { reg_ids[ins.c] } else { zero_u }
+                emit_alu(ins.op, ins.in_type, ins.dtype, av, bv, cv, bool_t, i32_t, u32_t, f32_t, glsl, mut b)
+            },
+        }
+        reg_ids.push(val)
+        mut_ii += 1u64
+    }
+
+    let root_val = reg_ids[root]
+    let word = match out_dtype {
+        ndarray.DType.F32 => {
+            let v = b.id()
+            b.inst(124u32, [u32_t, v, root_val])
+            v
+        },
+        ndarray.DType.I32 => {
+            let v = b.id()
+            b.inst(124u32, [u32_t, v, root_val])
+            v
+        },
+        ndarray.DType.U8 => {
+            let v = b.id()
+            b.inst(124u32, [u32_t, v, root_val])
+            let mask = b.const32(u32_t, 0xFFu32)
+            emit_bin(199u32, u32_t, v, mask, mut b)
+        },
+    }
+    let out_ac = b.id()
+    b.inst(65u32, [ptr_u32_t, out_ac, out_var, zero_u, gi])
+    b.inst(62u32, [out_ac, word])
+    b.inst(249u32, [lbl_exit])
+    b.inst(248u32, [lbl_exit])
+    b.inst(253u32, [])
+    b.inst(56u32, [])
+
+    // Assemble: header/annotations/types, constants, globals, function.
+    let out = b.words
+    for w in b.consts { out.push(w) }
+    for w in b.globals { out.push(w) }
+    for w in b.body { out.push(w) }
+    out[3u64] = b.next
+    out
+}

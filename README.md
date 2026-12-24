@@ -189,3 +189,7 @@ Thirty-eight native Blood UI examples live under `examples/app`, covering every 
 | `src/*_tests.blood` | Unit tests for config, capabilities, scaffolding, packaging, templates, desktop, trailer |
 | `examples/workspace.blood` | Shared examples workspace; `examples/package.lock` holds one lock for all demo apps |
 | `examples/shared/runner.blood` | Shared `examples_shared.run_animated` window/event loop for animated examples |
+| `workspace.blood` | Root Blood workspace joining the CLI app with `pkg/*` library packages |
+| `pkg/ndarray` | Pure-Blood lazy tensor engine: shapes, broadcast, 21 ALU ops, compiled `Kernel` schedule, CPU evaluator |
+| `pkg/vulkan` | Reusable pure-Blood dynamic Vulkan compute binding |
+| `pkg/ndarray_vulkan` | Vulkan compute backend for `pkg/ndarray`: direct SPIR-V lowering and dispatcher |

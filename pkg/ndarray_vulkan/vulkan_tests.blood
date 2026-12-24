@@ -1,0 +1,208 @@
+namespace ndarray_vulkan
+
+fn check_f32(got: [f32], want: [f32]) {
+    assert got.len() == want.len()
+    for i in 0..want.len() {
+        let d = got[i] - want[i]
+        let ad = if d < 0.0f32 { -d } else { d }
+        assert ad < 0.001f32
+    }
+}
+
+fn check_i32(got: [i32], want: [i32]) {
+    assert got.len() == want.len()
+    for i in 0..want.len() { assert got[i] == want[i] }
+}
+
+fn check_u8(got: [u8], want: [u8]) {
+    assert got.len() == want.len()
+    for i in 0..want.len() { assert got[i] == want[i] }
+}
+
+test "vulkan add scalar const" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let a = g.input_f32([1.0f32, 2.0f32, 3.0f32], ndarray.Shape.of([3i64]))?
+            let c = g.const_f32(4.0f32)
+            let out = g.add(a, c)?
+            check_f32(to_f32(dev, g, out), [5.0f32, 6.0f32, 7.0f32])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan broadcast row and column" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let row = g.input_f32([10.0f32, 20.0f32, 30.0f32], ndarray.Shape.of([3i64]))?
+            let col = g.input_f32([1.0f32, 2.0f32], ndarray.Shape.of([2i64, 1i64]))?
+            let out = g.add(row, col)?
+            check_f32(
+                to_f32(dev, g, out),
+                [11.0f32, 21.0f32, 31.0f32, 12.0f32, 22.0f32, 32.0f32],
+            )
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan unary math" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let x = g.input_f32([1.0f32, 2.0f32, 4.0f32], ndarray.Shape.of([3i64]))?
+            check_f32(to_f32(dev, g, g.exp2(x)?), [2.0f32, 4.0f32, 16.0f32])
+            check_f32(to_f32(dev, g, g.log2(x)?), [0.0f32, 1.0f32, 2.0f32])
+            check_f32(to_f32(dev, g, g.sqrt(x)?), [1.0f32, 1.4142135f32, 2.0f32])
+            check_f32(to_f32(dev, g, g.recip(x)?), [1.0f32, 0.5f32, 0.25f32])
+            check_f32(to_f32(dev, g, g.neg(x)?), [-1.0f32, -2.0f32, -4.0f32])
+            let z = g.input_f32([0.0f32], ndarray.Shape.of([1i64]))?
+            check_f32(to_f32(dev, g, g.sin(z)?), [0.0f32])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan cast f32 to u8 clamps" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let x = g.input_f32([-1.0f32, 0.0f32, 10.4f32, 255.0f32, 300.0f32], ndarray.Shape.of([5i64]))?
+            let out = g.cast_u8(x)?
+            check_u8(to_u8(dev, g, out), [0u8, 0u8, 10u8, 255u8, 255u8])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan integer ops" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let a = g.input_i32([10i32, 20i32, 30i32, 40i32], ndarray.Shape.of([4i64]))?
+            let b = g.input_i32([3i32, 6i32, 7i32, 8i32], ndarray.Shape.of([4i64]))?
+            check_i32(to_i32(dev, g, g.idiv(a, b)?), [3i32, 3i32, 4i32, 5i32])
+            check_i32(to_i32(dev, g, g.mod(a, b)?), [1i32, 2i32, 2i32, 0i32])
+            check_i32(to_i32(dev, g, g.cmp_lt(b, a)?), [1i32, 1i32, 1i32, 1i32])
+            check_i32(to_i32(dev, g, g.equal(a, a)?), [1i32, 1i32, 1i32, 1i32])
+            let one = g.const_i32(1i32)
+            let sh = g.shl(a, one)?
+            check_i32(to_i32(dev, g, sh), [20i32, 40i32, 60i32, 80i32])
+            check_i32(to_i32(dev, g, g.shr(sh, one)?), [10i32, 20i32, 30i32, 40i32])
+            let bits = g.input_i32([5i32, 6i32, 7i32, 8i32], ndarray.Shape.of([4i64]))?
+            check_i32(to_i32(dev, g, g.xor(a, bits)?), [15i32, 18i32, 25i32, 32i32])
+            check_i32(to_i32(dev, g, g.or(a, bits)?), [15i32, 22i32, 31i32, 40i32])
+            check_i32(to_i32(dev, g, g.and(a, bits)?), [0i32, 4i32, 6i32, 8i32])
+            check_i32(to_i32(dev, g, g.max(a, b)?), [10i32, 20i32, 30i32, 40i32])
+            let zero = g.const_i32(0i32)
+            check_i32(to_i32(dev, g, g.idiv(a, zero)?), [0i32, 0i32, 0i32, 0i32])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan where and multiply accumulate" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let p = g.input_i32([0i32, 1i32, 2i32, 0i32], ndarray.Shape.of([4i64]))?
+            let a = g.input_f32([1.0f32, 2.0f32, 3.0f32, 4.0f32], ndarray.Shape.of([4i64]))?
+            let b = g.input_f32([9.0f32, 8.0f32, 7.0f32, 6.0f32], ndarray.Shape.of([4i64]))?
+            check_f32(to_f32(dev, g, g.where(p, a, b)?), [9.0f32, 2.0f32, 3.0f32, 6.0f32])
+            let x = g.input_f32([1.0f32, 2.0f32, 3.0f32], ndarray.Shape.of([3i64]))?
+            let y = g.input_f32([4.0f32, 5.0f32, 6.0f32], ndarray.Shape.of([3i64]))?
+            let z = g.input_f32([10.0f32, 20.0f32, 30.0f32], ndarray.Shape.of([3i64]))?
+            check_f32(to_f32(dev, g, g.multiply_accumulate(x, y, z)?), [14.0f32, 30.0f32, 48.0f32])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan coord broadcast" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let c = g.coord(0i64, ndarray.Shape.of([3i64]))?
+            let row = g.input_f32([1.0f32, 2.0f32, 3.0f32], ndarray.Shape.of([1i64, 3i64]))?
+            let cf = g.cast_f32(c)?
+            let out = g.add(row, cf)?
+            check_f32(to_f32(dev, g, out), [1.0f32, 3.0f32, 5.0f32])
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan matches cpu on 3d broadcast" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let a = g.input_f32([1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32], ndarray.Shape.of([2i64, 1i64, 3i64]))?
+            let b = g.input_f32([10.0f32, 20.0f32, 30.0f32, 40.0f32], ndarray.Shape.of([1i64, 4i64, 1i64]))?
+            let c = g.const_f32(0.5f32)
+            let out = g.mul(g.add(a, b)?, c)?
+            let cpu = g.to_f32(out)?
+            let gpu = to_f32(dev, g, out)
+            check_f32(gpu, cpu)
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan dispatches more than one workgroup" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let sh = ndarray.Shape.of([16i64, 16i64])
+            let x = g.cast_f32(g.coord(0i64, sh)?)?
+            let y = g.cast_f32(g.coord(1i64, sh)?)?
+            let scale = g.const_f32(2.0f32)
+            let out = g.add(g.mul(x, scale)?, y)?
+            assert g.size(out)? == 256u64
+            let cpu = g.to_f32(out)?
+            let gpu = to_f32(dev, g, out)
+            assert gpu.len() == 256u64
+            check_f32(gpu, cpu)
+            vulkan.close(dev)
+        }
+    }
+}
+
+test "vulkan u8 input and integer mac" {
+    provide { std.Unsafe } {
+        provide { vulkan.VkSys, vulkan.VkCall } {
+            let dev = vulkan.open()
+            assert dev != 0u64
+            let g = ndarray.Graph.new()
+            let u = g.input_u8([0u8, 10u8, 200u8, 255u8], ndarray.Shape.of([4i64]))?
+            let f = g.cast_f32(u)?
+            check_f32(to_f32(dev, g, f), [0.0f32, 10.0f32, 200.0f32, 255.0f32])
+            check_u8(to_u8(dev, g, g.cast_u8(f)?), [0u8, 10u8, 200u8, 255u8])
+            let a = g.input_i32([1i32, 2i32, 3i32, 4i32], ndarray.Shape.of([4i64]))?
+            let b = g.input_i32([5i32, 6i32, 7i32, 8i32], ndarray.Shape.of([4i64]))?
+            let c = g.input_i32([100i32, 200i32, 300i32, 400i32], ndarray.Shape.of([4i64]))?
+            let mac = g.multiply_accumulate(a, b, c)?
+            check_i32(to_i32(dev, g, mac), [105i32, 212i32, 321i32, 432i32])
+            vulkan.close(dev)
+        }
+    }
+}

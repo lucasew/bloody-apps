@@ -1,0 +1,9 @@
+Package {
+    name: "ndarray_vulkan"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "ndarray" }
+        Dep { name: "vulkan", allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: ["*", "@indirect"] }
+}

@@ -78,6 +78,11 @@ pub fn Graph.dtype(g: Graph, t: Tensor) -> DType {
     t.dtype
 }
 
+pub fn Graph.input_bytes(g: Graph, slot: u64) -> Vec<u8> fails { Error } {
+    if slot >= g.inputs.len() { fail .Index }
+    g.inputs[slot].clone()
+}
+
 fn shape_count(shape: Shape) -> u64 fails { Error } {
     if !shape.valid() { fail .Shape }
     let n = shape.size()
@@ -391,31 +396,38 @@ pub fn Graph.multiply_accumulate(mut g: Graph, a: Tensor, b: Tensor, c: Tensor) 
 
 // ---- compiled kernel ----
 
-@derive(Copy) enum InstrKind {
+@derive(Eq, Show, Copy) pub enum InstrKind {
     Const,
     Coord,
     Load,
     Alu,
 }
 
-@derive(Copy) struct Instr {
-    kind: InstrKind,
-    dtype: DType,
-    in_type: DType = DType.F32,
-    op: Op = Op.Add,
-    bits: u32 = 0u32,
-    slot: u64 = 0u64,
-    load: u64 = 0u64,
-    axis: u64 = 0u64,
-    a: u64 = 0u64,
-    b: u64 = 0u64,
-    c: u64 = 0u64,
+@derive(Eq, Show, Copy) pub struct Instr {
+    pub kind: InstrKind,
+    pub dtype: DType,
+    pub in_type: DType = DType.F32,
+    pub op: Op = Op.Add,
+    pub bits: u32 = 0u32,
+    pub slot: u64 = 0u64,
+    pub load: u64 = 0u64,
+    pub axis: u64 = 0u64,
+    pub a: u64 = 0u64,
+    pub b: u64 = 0u64,
+    pub c: u64 = 0u64,
+}
+
+@derive(Eq, Show, Copy) pub struct KernelInput {
+    pub slot: u64,
+    pub dtype: DType,
+    pub cells: u64,
 }
 
 /// Flattened, typed execution plan for one tensor graph.
 pub struct Kernel {
     priv instrs: Vec<Instr>,
     priv loads: Vec<Vec<i64>>,
+    priv inputs: Vec<KernelInput>,
     priv out_dtype: DType,
     priv out_shape: Shape,
     priv size: u64,
@@ -429,6 +441,10 @@ pub fn Kernel.size(k: Kernel) -> u64 { k.size }
 pub fn Kernel.threads(k: Kernel) -> u64 { let _ = k; 128u64 }
 pub fn Kernel.push_bytes(k: Kernel) -> u64 { let _ = k; 20u64 }
 pub fn Kernel.instruction_count(k: Kernel) -> u64 { k.instrs.len() }
+pub fn Kernel.instrs(k: Kernel) -> Vec<Instr> { k.instrs.clone() }
+pub fn Kernel.loads(k: Kernel) -> Vec<Vec<i64>> { k.loads.clone() }
+pub fn Kernel.inputs(k: Kernel) -> Vec<KernelInput> { k.inputs.clone() }
+pub fn Kernel.root(k: Kernel) -> u64 { k.root }
 
 pub fn Graph.compile(g: Graph, t: Tensor) -> Kernel fails { Error } {
     if t.id >= g.nodes.len() { fail .Op }
@@ -459,6 +475,7 @@ pub fn Graph.compile(g: Graph, t: Tensor) -> Kernel fails { Error } {
     }
     let instrs = Vec.new<Instr>()
     let loads = Vec.new<Vec<i64>>()
+    let kernel_inputs = Vec.new<KernelInput>()
     let reg_of = Vec.new<i64>()
     for _ in 0..n_nodes { reg_of.push(-1i64) }
     let nid = 0u64
@@ -498,6 +515,11 @@ pub fn Graph.compile(g: Graph, t: Tensor) -> Kernel fails { Error } {
                     }
                     let load_idx = loads.len()
                     loads.push(move map)
+                    let mut_seen = false
+                    for it in kernel_inputs { if it.slot == slot { mut_seen = true } }
+                    if !mut_seen {
+                        kernel_inputs.push(KernelInput { slot: slot, dtype: node.dtype, cells: node.shape.size().to_u64() })
+                    }
                     instrs.push(Instr {
                         kind: InstrKind.Load,
                         dtype: node.dtype,
@@ -532,6 +554,7 @@ pub fn Graph.compile(g: Graph, t: Tensor) -> Kernel fails { Error } {
     Kernel {
         instrs: move instrs,
         loads: move loads,
+        inputs: move kernel_inputs,
         out_dtype: g.nodes[t.id].dtype,
         out_shape: out_shape,
         size: size,

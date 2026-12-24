@@ -1,0 +1,6 @@
+Package {
+    name: "vulkan"
+    version: "0.1.0"
+    // Runtime-loaded Vulkan 1.1 compute binding (no link-time libvulkan).
+    ffi: Ffi { symbols: ["*", "@indirect"] }
+}
