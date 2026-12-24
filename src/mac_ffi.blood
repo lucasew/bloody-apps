@@ -1355,7 +1355,7 @@ priv fn zigcc_target_for(flag: str) -> str {
         if t.contains("x86_64") { return "x86_64-macos" }
         return "aarch64-macos"
     }
-    if t.contains("android") { return "aarch64-linux-gnu" }
+    if t.contains("android") { return "aarch64-linux-android" }
     if t.contains("windows") {
         if t.contains("x86_64") { return "x86_64-windows-gnu" }
         return "aarch64-windows-gnu"
@@ -1506,6 +1506,7 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
     let mf = ""
     let orig = ""
     let target = zigcc_stage_target(stage)
+    if target == "aarch64-linux-android" { out.push("-nostdlib") }
     let out_path = ""
     let i = 0u64
     while i < raw_args.len() {
@@ -1573,15 +1574,20 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             if std.text.starts_with(a, "-Wl,/") || std.text.starts_with(a, "-fuse-ld=") { i += 1u64; continue }
             if a == "-lsynchronization" || a == "-llegacy_stdio_definitions" || a == "-lucrt" || a == "-lvcruntime" || a == "-lmsvcrt" { i += 1u64; continue }
         }
-        if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" {
+        if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" || target == "aarch64-linux-android" {
             if a == "-Wl,--push-state" || a == "-Wl,--pop-state" || a == "-Wl,-z,pack-relative-relocs" || a == "-Wl,-z,nopack-relative-relocs" || std.text.starts_with(a, "-Wl,--exclude-libs") || std.text.starts_with(a, "-Wl,--soname") { i += 1u64; continue }
         }
-        if a == "-Xlinker" && i + 1u64 < raw_args.len() && (target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu") {
+        if a == "-Xlinker" && i + 1u64 < raw_args.len() && (target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" || target == "aarch64-linux-android") {
             let next = raw_args[i + 1u64]
             if std.text.starts_with(next, "--soname") || std.text.starts_with(next, "--version-script") || std.text.starts_with(next, "--undefined-version") { i += 2u64; continue }
             out.push(a.clone())
             out.push(next.clone())
             i += 2u64
+            continue
+        }
+        if target == "aarch64-linux-android" && std.text.starts_with(a, "-Wl,--soname=") {
+            out.push(std.text.replace(a, "-Wl,--soname=", "-Wl,-soname,"))
+            i += 1u64
             continue
         }
         if a == "-c" {
@@ -1605,6 +1611,16 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" {
             out.push("${stage}/unix_stubs.c")
+        }
+        if target == "aarch64-linux-android" {
+            out.push("-Wl,-z,undefs")
+            out.push("-L${stage}/andstubs")
+            out.push("-Wl,--no-as-needed")
+            out.push("${stage}/andstubs/libc.so")
+            out.push("${stage}/andstubs/libandroid.so")
+            out.push("${stage}/andstubs/liblog.so")
+            out.push("${stage}/andstubs/libdl.so")
+            out.push("${stage}/andstubs/libm.so")
         }
         if target == "x86_64-macos" {
             out.push("-Wl,-headerpad,0x100")

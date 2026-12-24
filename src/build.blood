@@ -417,6 +417,8 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     }
     let host_src = if platform == "mac" {
         std.text.replace(mac_ffi_host_source(), "namespace bloody_mac_ffi\n", "")
+    } else if platform == "android" {
+        android_ffi_host_source()
     } else {
         std.text.replace(stub_ffi_host_source(platform), "namespace bloody_ffi_host\n", "")
     }
@@ -432,11 +434,25 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     write_text(std.path.join(stage, "unix_stubs.c"), ffi_unix_stubs_c())?
 }
 
+priv fn ensure_android_stubs(zig: str, stage: str) -> () needs { std.sys.Host } fails { Error } {
+    let dir = std.path.join(stage, "andstubs")
+    make_dir_all(dir)?
+    let empty = std.path.join(stage, "empty.c")
+    for name in ["libc.so", "libandroid.so", "liblog.so", "libdl.so", "libm.so"] {
+        let out = std.path.join(dir, name)
+        if exists(out)? { continue }
+        let soname = "-Wl,-soname,${name}"
+        let args: Vec<str> = ["cc", "-target", "aarch64-linux-android", "-nostdlib", "-shared", soname, empty.clone(), "-o", out]
+        let res = run_process(zig, args, "")?
+        require_success(res, "zig android stub ${name}")?
+    }
+}
+
 priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, platform: str, release: bool, emit: Vec<str>) -> str needs { std.sys.Host } fails { Error } {
     let zig_target = if blood_target.contains("apple") {
         if blood_target.contains("x86_64") { "x86_64-macos" } else { "aarch64-macos" }
     } else if blood_target.contains("android") {
-        "aarch64-linux-gnu"
+        "aarch64-linux-android"
     } else if blood_target.contains("windows") {
         if blood_target.contains("x86_64") { "x86_64-windows-gnu" } else { "aarch64-windows-gnu" }
     } else if blood_target.contains("x86_64") {
@@ -453,6 +469,9 @@ priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, pl
         fail .NotFound { message: "main.blood not found for pure-FFI build: $main_path" }
     }
     inject_ffi_host(main_path, stage, platform)?
+    if platform == "android" {
+        ensure_android_stubs(zig, stage)?
+    }
     write_text(std.path.join(stage, ".bloody-target"), "${zig_target}\n")?
     let self_exe = try {
         std.sys.Process.self_path()?
@@ -679,6 +698,79 @@ pub fn android_abi(arch: str) -> str fails { Error } {
     }
 }
 
+pub fn find_java() -> Option<str> needs { std.sys.Host } {
+    if std.sys.Env.var("JAVA_HOME") is .Some(home) {
+        let candidate = std.path.join(std.path.join(home, "bin"), "java")
+        if exists_quiet(candidate) { return .Some(candidate) }
+    }
+    if command_exists("java") { return .Some("java") }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let root = std.path.join(home, ".local/share/mise/installs/java")
+        if exists_quiet(root) {
+            if list_entries_quiet(root) is .Some(entries) {
+                let i = entries.len()
+                while i > 0u64 {
+                    i -= 1u64
+                    let candidate = std.path.join(std.path.join(std.path.join(root, entries[i].name), "bin"), "java")
+                    if exists_quiet(candidate) { return .Some(candidate) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn find_apksigner_jar() -> Option<str> needs { std.sys.Host } {
+    let home = find_android_home() ?? return .None
+    let tools = std.path.join(home, "build-tools")
+    if list_entries_quiet(tools) is .Some(entries) {
+        let i = entries.len()
+        while i > 0u64 {
+            i -= 1u64
+            let jar = std.path.join(std.path.join(std.path.join(tools, entries[i].name), "lib"), "apksigner.jar")
+            if exists_quiet(jar) { return .Some(jar) }
+        }
+    }
+    .None
+}
+
+fn debug_keystore() -> str needs { std.sys.Host } fails { Error } {
+    let home = std.sys.Env.var("HOME") ?? fail .NotFound { message: "HOME is not set; cannot locate Android debug keystore" }
+    let dir = std.path.join(home, ".android")
+    make_dir_all(dir)?
+    let ks = std.path.join(dir, "debug.keystore")
+    if exists(ks)? { return ks }
+    let java = find_java() ?? fail .NotFound { message: "java not found; install a JDK to sign the APK" }
+    let keytool = std.path.join(std.path.join(std.path.parent(java) ?? "", "bin"), "keytool")
+    let tool = if exists_quiet(keytool) { keytool } else { "keytool" }
+    let args: Vec<str> = [
+        "-genkeypair", "-keystore", ks.clone(), "-storepass", "android",
+        "-alias", "androiddebugkey", "-keypass", "android", "-keyalg", "RSA",
+        "-keysize", "2048", "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US",
+    ]
+    let res = run_process(tool, args, "")?
+    require_success(res, "keytool debug keystore")?
+    ks
+}
+
+/// Sign an APK with APK Signature Scheme v2/v3 through apksigner (free of v1 JAR signing).
+pub fn sign_android_apk(path: str) -> () needs { std.sys.Host } fails { Error } {
+    let java = find_java() ?? fail .NotFound { message: "java not found; install a JDK (or JAVA_HOME) to sign the APK" }
+    let jar = find_apksigner_jar() ?? fail .NotFound { message: "apksigner.jar not found; install Android SDK build-tools or set ANDROID_HOME" }
+    let ks = debug_keystore()?
+    let args: Vec<str> = [
+        "-jar", jar, "sign", "--ks", ks,
+        "--ks-pass", "pass:android", "--key-pass", "pass:android",
+        "--ks-key-alias", "androiddebugkey",
+        "--v1-signing-enabled", "false",
+        "--v2-signing-enabled", "true",
+        "--v3-signing-enabled", "true",
+        path.clone(),
+    ]
+    let res = run_process(java, args, "")?
+    require_success(res, "apksigner sign")?
+}
+
 /// Assemble an Android NativeActivity APK from a prebuilt native library.
 /// Uses only Blood: binary Android XML manifest and stored ZIP are written in-process.
 pub fn package_android(cfg: Config, base: str, lib_path: str, out_apk: str, goarch: str) -> str needs { std.sys.Host } fails { Error } {
@@ -700,6 +792,7 @@ pub fn package_android(cfg: Config, base: str, lib_path: str, out_apk: str, goar
     entries.push(ZipEntry { path: "AndroidManifest.xml", body: manifest_bin })
     entries.push(ZipEntry { path: "lib/${abi}/lib${stem}.so", body: read_bytes(lib)? })
     write_zip(out, mut entries)?
+    sign_android_apk(out)?
     out
 }
 
@@ -723,7 +816,7 @@ pub fn build_android(cfg: Config, base: str, opts: BuildOptions) -> str needs { 
     let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
     make_dir_all(build_dir)?
     let lib = std.path.join(build_dir, "android-arm64/lib${stem}.so")
-    build_cross_ffi(base, lib, "android-arm64", "android-arm64", "unix", mut_opts.release, ["--emit", "cdylib"])?
+    build_cross_ffi(base, lib, "android-arm64", "android-arm64", "android", mut_opts.release, ["--emit", "cdylib"])?
     package_android(resolved, base, lib, out, arch)?
 }
 
