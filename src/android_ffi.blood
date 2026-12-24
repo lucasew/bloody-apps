@@ -831,11 +831,11 @@ fn jni_ime_setup(host: u64, env: u64, tab: u64, clazz: u64) needs { AndSys, std.
     jni_call_void_args(env, tab, edit, m_focus, st + JS_ARG)
     jarg_i32(st, 0u64, 1i32)
     jni_call_void_args(env, tab, edit, m_focus_t, st + JS_ARG)
-    jarg_i32(st, 0u64, 1i32)
+    jarg_i32(st, 0u64, 0i32)
     jni_call_void_args(env, tab, edit, m_single, st + JS_ARG)
-    jarg_i32(st, 0u64, 1i32)
+    jarg_i32(st, 0u64, 0i32)
     jni_call_void_args(env, tab, edit, m_show_on_focus, st + JS_ARG)
-    jarg_i32(st, 0u64, 1i32)
+    jarg_i32(st, 0u64, 131073i32)
     jni_call_void_args(env, tab, edit, m_input_type, st + JS_ARG)
     jarg_f32(st, 0u64, 0.0f32)
     jni_call_void_args(env, tab, edit, m_alpha, st + JS_ARG)
@@ -1128,7 +1128,7 @@ fn ime_show(host: u64, show: bool) needs { std.Unsafe, RawJni, AndSys } {
     let (env, tab) = jni_attach_app(host)
     if env == 0u64 || tab == 0u64 { return }
     if show {
-        hset(host, S_IME_RESET, 1u64)
+        ime_sync_mirror(host, env, tab, st)
         let m_req = hget(st, J_M_EDIT_REQUEST_FOCUS)
         if m_req != 0u64 { let _ = jni_call_bool_args(env, tab, edit, m_req, 0u64) }
         jarg_u64(st, 0u64, edit)
@@ -1145,6 +1145,83 @@ fn ime_show(host: u64, show: bool) needs { std.Unsafe, RawJni, AndSys } {
             jni_delete_local(env, tab, tok)
         }
     }
+}
+
+fn ime_sync_mirror(host: u64, env: u64, tab: u64, st: u64) needs { AndSys, std.Unsafe, RawJni } {
+    let edit = hget(st, J_IME_EDIT)
+    let m_text = hget(st, J_M_EDIT_GET_TEXT)
+    let m_tostr = hget(st, J_M_OBJ_TO_STRING)
+    if edit == 0u64 || m_text == 0u64 || m_tostr == 0u64 { return }
+    let mem = hget(host, S_IME_MEM)
+    if mem == 0u64 {
+        let p = AndSys.malloc(16384u64)
+        if p.raw() == 0u64 { return }
+        mem = p.raw()
+        hset(host, S_IME_MEM, mem)
+    }
+    hset(host, S_IME_LEN, 0u64)
+    hset(host, S_IME_PEND_LEN, 0u64)
+    let seq = jni_call_obj_args(env, tab, edit, m_text, 0u64)
+    if seq == 0u64 { return }
+    let jstr = jni_call_obj_args(env, tab, seq, m_tostr, 0u64)
+    jni_delete_local(env, tab, seq)
+    if jstr == 0u64 { return }
+    let fp_len = jni_fn(tab, 164u64)
+    let n = RawJni.i2(fp_len, env, jstr)
+    if jni_pending(env, tab) || n <= 0i32 || n > 4000i32 {
+        jni_delete_local(env, tab, jstr)
+        return
+    }
+    let nu = n.to_u32().to_u64()
+    let fp_region = jni_fn(tab, 220u64)
+    RawJni.v5(fp_region, env, jstr, 0u64, nu, st + JS_UTF16)
+    let bad = jni_pending(env, tab)
+    jni_delete_local(env, tab, jstr)
+    if bad { return }
+    let units: std.ffi.Ptr<u16> = std.ffi.Ptr.from_raw(st + JS_UTF16)
+    let mirror: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(mem)
+    let i = 0u64
+    let nl = 0u64
+    let maxlen = 4095u64
+    while i < nu {
+        let u = units.read_at(i).to_u32()
+        i += 1u64
+        let cp: u32 = if u >= 0xD800u32 && u <= 0xDBFFu32 {
+            if i < nu {
+                let lo = units.read_at(i).to_u32()
+                if lo >= 0xDC00u32 && lo <= 0xDFFFu32 {
+                    i += 1u64
+                    0x10000u32 + ((u - 0xD800u32) << 10u32) + (lo - 0xDC00u32)
+                } else { 0xFFFDu32 }
+            } else { 0xFFFDu32 }
+        } else if u >= 0xD800u32 && u <= 0xDFFFu32 {
+            0xFFFDu32
+        } else { u }
+        if cp < 0x80u32 {
+            if nl + 1u64 > maxlen { break }
+            mirror.write_at(nl, cp.to_u8())
+            nl += 1u64
+        } else if cp < 0x800u32 {
+            if nl + 2u64 > maxlen { break }
+            mirror.write_at(nl, (0xC0u32 | (cp >> 6u32)).to_u8())
+            mirror.write_at(nl + 1u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            nl += 2u64
+        } else if cp < 0x10000u32 {
+            if nl + 3u64 > maxlen { break }
+            mirror.write_at(nl, (0xE0u32 | (cp >> 12u32)).to_u8())
+            mirror.write_at(nl + 1u64, (0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+            mirror.write_at(nl + 2u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            nl += 3u64
+        } else {
+            if nl + 4u64 > maxlen { break }
+            mirror.write_at(nl, (0xF0u32 | (cp >> 18u32)).to_u8())
+            mirror.write_at(nl + 1u64, (0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+            mirror.write_at(nl + 2u64, (0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+            mirror.write_at(nl + 3u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            nl += 4u64
+        }
+    }
+    hset(host, S_IME_LEN, nl)
 }
 
 fn ime_poll(host: u64) needs { AndSys, std.Unsafe, RawJni } {
@@ -1228,17 +1305,6 @@ fn ime_poll(host: u64) needs { AndSys, std.Unsafe, RawJni } {
         }
     }
     let mirror: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(mem)
-    if hget(host, S_IME_RESET) != 0u64 {
-        let rk = 0u64
-        while rk < nl {
-            mirror.write_at(rk, newp.read_at(rk))
-            rk += 1u64
-        }
-        hset(host, S_IME_LEN, nl)
-        hset(host, S_IME_RESET, 0u64)
-        hset(host, S_IME_PEND_LEN, 0u64)
-        return
-    }
     let old_len = hget(host, S_IME_LEN)
     let minl = if old_len < nl { old_len } else { nl }
     let cp = 0u64
@@ -1261,24 +1327,38 @@ fn ime_poll(host: u64) needs { AndSys, std.Unsafe, RawJni } {
     }
     let new_suf = nl - cp
     if new_suf > 0u64 {
-        let pendp: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(mem + 4096u64)
-        let k = 0u64
-        while k < new_suf {
-            pendp.write_at(k, newp.read_at(cp + k))
-            k += 1u64
+        let commit_len = new_suf
+        let enter = false
+        if newp.read_at(cp + new_suf - 1u64) == 10u8 {
+            enter = true
+            commit_len = new_suf - 1u64
+            if commit_len > 0u64 && newp.read_at(cp + commit_len - 1u64) == 13u8 {
+                commit_len -= 1u64
+            }
         }
-        hset(host, S_IME_PEND_LEN, new_suf)
-        let b0 = newp.read_at(cp)
-        let scalar: u32 = if b0 < 0x80u8 {
-            b0.to_u32()
-        } else if (b0 & 0xE0u8) == 0xC0u8 && cp + 1u64 < nl {
-            (((b0 & 0x1Fu8).to_u32() << 6u32) | (newp.read_at(cp + 1u64) & 0x3Fu8).to_u32())
-        } else if (b0 & 0xF0u8) == 0xE0u8 && cp + 2u64 < nl {
-            (((b0 & 0x0Fu8).to_u32() << 12u32) | ((newp.read_at(cp + 1u64) & 0x3Fu8).to_u32() << 6u32) | (newp.read_at(cp + 2u64) & 0x3Fu8).to_u32())
-        } else if (b0 & 0xF8u8) == 0xF0u8 && cp + 3u64 < nl {
-            (((b0 & 0x07u8).to_u32() << 18u32) | ((newp.read_at(cp + 1u64) & 0x3Fu8).to_u32() << 12u32) | ((newp.read_at(cp + 2u64) & 0x3Fu8).to_u32() << 6u32) | (newp.read_at(cp + 3u64) & 0x3Fu8).to_u32())
-        } else { 0u32 }
-        push_event(host, 16u32, 0u32, new_suf.to_i32(), scalar.to_i32())
+        if commit_len > 0u64 {
+            let pendp: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(mem + 4096u64)
+            let k = 0u64
+            while k < commit_len {
+                pendp.write_at(k, newp.read_at(cp + k))
+                k += 1u64
+            }
+            hset(host, S_IME_PEND_LEN, commit_len)
+            let b0 = newp.read_at(cp)
+            let scalar: u32 = if b0 < 0x80u8 {
+                b0.to_u32()
+            } else if (b0 & 0xE0u8) == 0xC0u8 && cp + 1u64 < nl {
+                (((b0 & 0x1Fu8).to_u32() << 6u32) | (newp.read_at(cp + 1u64) & 0x3Fu8).to_u32())
+            } else if (b0 & 0xF0u8) == 0xE0u8 && cp + 2u64 < nl {
+                (((b0 & 0x0Fu8).to_u32() << 12u32) | ((newp.read_at(cp + 1u64) & 0x3Fu8).to_u32() << 6u32) | (newp.read_at(cp + 2u64) & 0x3Fu8).to_u32())
+            } else if (b0 & 0xF8u8) == 0xF0u8 && cp + 3u64 < nl {
+                (((b0 & 0x07u8).to_u32() << 18u32) | ((newp.read_at(cp + 1u64) & 0x3Fu8).to_u32() << 12u32) | ((newp.read_at(cp + 2u64) & 0x3Fu8).to_u32() << 6u32) | (newp.read_at(cp + 3u64) & 0x3Fu8).to_u32())
+            } else { 0u32 }
+            push_event(host, 16u32, 0u32, commit_len.to_i32(), scalar.to_i32())
+        }
+        if enter {
+            push_event(host, 7u32, 0u32, 13i32, 0i32)
+        }
     }
     let k = 0u64
     while k < nl {
@@ -2116,8 +2196,7 @@ fn ensure_buffer(host: u64, bw: u64, bh: u64) -> bool needs { AndSys, std.Unsafe
 
 fn update_viewport(host: u64, bw: u64, bh: u64) needs { std.Unsafe } {
     let lw = hget(host, S_LW).to_f64()
-    let lh = hget(host, S_LH).to_f64()
-    if !(lw > 0.0) || !(lh > 0.0) || bw == 0u64 || bh == 0u64 { return }
+    if !(lw > 0.0) || bw == 0u64 || bh == 0u64 { return }
     let bwf = bw.to_f64()
     let bhf = bh.to_f64()
     let dl = if hget(host, S_INSET_OK) != 0u64 { hget(host, S_DL).to_f64() } else { 0.0 }
@@ -2154,15 +2233,17 @@ fn update_viewport(host: u64, bw: u64, bh: u64) needs { std.Unsafe } {
         hfset(host, S_OFF_Y, 0.0)
         return
     }
-    let sx = aw / lw
-    let sy = ah / lh
-    let scale = if sx < sy { sx } else { sy }
+    let scale = aw / lw
     let sc = if scale > 0.0 { scale } else { 1.0 }
-    let ox = ax + (aw - lw * sc) * 0.5
-    let oy = ay + (ah - lh * sc) * 0.5
+    let new_lh_f = ah / sc
+    let new_lh = if new_lh_f > 1.0 { (new_lh_f + 0.999).to_u64() } else { 1u64 }
+    if new_lh != hget(host, S_LH) {
+        hset(host, S_LH, new_lh)
+        hset(host, S_REDRAW, 1u64)
+    }
     hfset(host, S_SCALE, sc)
-    hfset(host, S_OFF_X, ox)
-    hfset(host, S_OFF_Y, oy)
+    hfset(host, S_OFF_X, ax)
+    hfset(host, S_OFF_Y, ay)
 }
 
 fn blit_window(host: u64) needs { std.Unsafe, AndNative, AndSys } {
@@ -2269,7 +2350,7 @@ fn android_key_char(kc: i32, meta: i32) -> u32 {
     0u32
 }
 
-fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys } {
+fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys, RawJni } {
     let q = hget(host, S_QUEUE)
     if q == 0u64 { return }
     let guard = 0u64
@@ -2292,6 +2373,9 @@ fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys } {
                     let up = masked == 1i32 || masked == 3i32 || masked == 6i32
                     if down {
                         if touch_inside(host, x, y) {
+                            if hget(host, S_IME_ACTIVE) != 0u64 {
+                                ime_show(host, true)
+                            }
                             hset(host, S_TOUCH_ALIVE, 1u64)
                             let (xa, yb) = touch_fixed(host, x, y)
                             push_event(host, 4u32, 0u32, xa, yb)
@@ -2350,7 +2434,7 @@ pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
     provide { std.Unsafe, AndSys, AndNative } {
         if host == 0u64 || hget(host, S_ACTIVITY) == 0u64 { return 0u64 }
         provide { RawJni } { ime_poll(host) }
-        drain_input(host)
+        provide { RawJni } { drain_input(host) }
         let win = hget(host, S_WINDOW)
         let last = hget(host, S_LAST_WIN)
         if win != last {
