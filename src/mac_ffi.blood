@@ -1201,6 +1201,7 @@ pub fn mac_ffi_keep_block() -> str {
         let evs_owner: buf<HostEvent> = std.buf.new<HostEvent>()
         let evs: [HostEvent] = std.buf.slice_mut<HostEvent>(mut evs_owner, 0u64, 0u64)
         let q: [QuadInst] = []
+        let t: [TriInst] = []
         let r: [TextRun] = []
         let c: [ClipRect] = []
         let i: [ImeCursor] = []
@@ -1226,7 +1227,7 @@ pub fn mac_ffi_keep_block() -> str {
         let _ = poll(0u64, 0u64, mut evs)
         let _ = poll_live(0u64, 0u64, mut evs, Option<std.ffi.Ptr<u8>>.None, 0u64)
         wait_ms(0u64)
-        let _ = present_frame(0u64, q, b, b, r, b, b, b, c, 0u64, 0u64)
+        let _ = present_frame(0u64, q, t, b, r, b, b, b, c, 0u64, 0u64)
         let _ = gpu_fence(0u64, 0u64)
         let _ = font(0u64, 0u64, b, 0u64)
         let _ = field_offsets(0u64, b, 0.0f32, 0u64, u, mut f)
