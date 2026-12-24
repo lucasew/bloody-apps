@@ -302,7 +302,7 @@ pub fn build_linux(cfg: Config, base: str, opts: BuildOptions) -> str needs { st
     }
     let binary = if opts.binary.trim().len() == 0 {
         let triple = if arch == "arm64" { "aarch64-unknown-linux-gnu" } else { "x86_64-unknown-linux-gnu" }
-        build_cross_ffi(base, work_bin, triple, "linux-${arch}", "unix", opts.release, [])?
+        build_cross_ffi(base, work_bin, triple, "linux-${arch}", "linux", opts.release, [])?
     } else {
         resolve_binary(resolved, base, opts, "linux", work_bin, extra)?
     }
@@ -436,6 +436,8 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
         std.text.replace(mac_ffi_host_source(), "namespace bloody_mac_ffi\n", "")
     } else if platform == "android" {
         android_ffi_host_source()
+    } else if platform == "linux" {
+        std.text.replace(linux_ffi_host_source(), "namespace bloody_linux_ffi\n", "")
     } else {
         std.text.replace(stub_ffi_host_source(platform), "namespace bloody_ffi_host\n", "")
     }

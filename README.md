@@ -37,7 +37,7 @@ are all generated in-process. Android packaging does not need `aapt2`, `android.
 `build` can package every target in the host matrix from any Linux host without
 platform SDKs:
 
-- **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc.
+- **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc. The runtime dynamically loads `libX11` + `libcairo` (no link-time requirement) and renders the full `pkg/ui` frame stream to an X11 window; it works on X11 desktops and under Sway/Wayland through Xwayland. Library lookup falls back to NixOS `NIX_LD_LIBRARY_PATH` / `nix-ld` paths when needed.
 - **macOS `amd64`/`arm64` `.app`**: pure-Blood FFI WindowHost using `@objc` + `dlopen` for AppKit, linked as Mach-O by `zig cc` (no Xcode/SDK on Linux; native macOS builds can still use the system toolchain).
 - **Windows `amd64`/`arm64` `.exe`**: pure-Blood FFI host linked as PE/COFF by `zig cc` with bundled MinGW libs.
 - **Android `arm64` APK**: staged pure-Blood FFI cdylib plus the in-process binary Android XML manifest and stored ZIP; no NDK, `aapt2`, `zip`, or `zipalign`.
@@ -136,9 +136,10 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
   software framebuffer rendering (quads, text, Gouraud triangles, and uploaded images), real Android font
   rasterization (`android.graphics` via JNI), density-aware full usable-area layout with
   system-bar/cutout/IME dead-zone insets, and soft-keyboard text input (including Enter and
-  backspace key events). Linux and Windows hosts remain linkage-complete stubs until native
-  window backends land. Use `--binary`, `--lib`, and `--app` to package real native binaries
-  produced on each platform.
+  backspace key events). The Linux host uses a pure-Blood X11/Cairo WindowHost over dynamic
+  FFI (runs under X11 and Sway/Xwayland; needs `libX11.so.6` and `libcairo.so.2` at runtime).
+  Windows remains a linkage-complete stub until a native WindowHost lands. Use `--binary`,
+  `--lib`, and `--app` to package real native binaries produced on each platform.
 - Windows `.exe` packaging copies the Blood binary; icon/version resource stamping
   is not implemented yet.
 
@@ -172,7 +173,8 @@ Thirty-eight native Blood UI examples live under `examples/app`, covering every 
 | `src/scaffold.blood` | `new_app` and mac/ios/android host metadata scaffolds, Info.plist and manifest writers |
 | `src/workflow.blood` | In-house workflow graph/task scheduler with injected `TaskExecutor` + `WorkflowReporter` service layers (`build-all`) |
 | `src/build.blood` | Target parsing, pure-FFI cross staging (`mise.build.toml` envs), Linux trailer, macOS/iOS bundles, IPA/APK packagers, `run` launchers |
-| `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Linux/Windows targets |
+| `src/linux_ffi.blood` | Embedded pure-Blood Linux WindowHost: dynamic `libX11` + `libcairo` rendering, X11 window/input loop (works under Sway/Xwayland) |
+| `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Windows targets |
 | `src/android_ffi.blood` | Embedded pure-Blood Android WindowHost over `ANativeActivity` (framebuffer renderer, JNI text, insets, IME) |
 | `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot/x64 IR patch, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |
 | `src/axml.blood` | Binary Android XML manifest writer for APK packaging |

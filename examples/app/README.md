@@ -61,6 +61,10 @@ Or package it with the repo CLI from the example directory:
 mise exec -- ../../../dist/bloody-apps build   # current host target
 ```
 
+On Linux the generated AppImage opens an X11 window through the pure-Blood X11/Cairo host, so
+it runs on X11 desktops and under Sway/Wayland via Xwayland (`DISPLAY`/`XAUTHORITY` from the
+session).
+
 From the repo root you can check all examples at once:
 
 ```bash
