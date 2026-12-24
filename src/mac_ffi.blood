@@ -1195,89 +1195,6 @@ pub fn font_features(host: u64, face: u64, features: [u8]) -> u64 { let _ = (hos
 "##
 }
 
-pub fn mac_ffi_keep_block() -> str {
-    r##"if now_ns() == 0xFFFFFFFFFFFFFFFFu64 && capabilities() == 0xFFFFFFFFFFFFFFFFu64 {
-        let b_owner: buf<u8> = std.buf.new<u8>()
-        let b: [u8] = std.buf.slice_mut<u8>(mut b_owner, 0u64, 0u64)
-        let f_owner: buf<f32> = std.buf.new<f32>()
-        let f: [f32] = std.buf.slice_mut<f32>(mut f_owner, 0u64, 0u64)
-        let u: [u64] = []
-        let evs_owner: buf<HostEvent> = std.buf.new<HostEvent>()
-        let evs: [HostEvent] = std.buf.slice_mut<HostEvent>(mut evs_owner, 0u64, 0u64)
-        let q: [QuadInst] = []
-        let t: [TriInst] = []
-        let im: [ImageInst] = []
-        let r: [TextRun] = []
-        let c: [ClipRect] = []
-        let i: [ImeCursor] = []
-        let g: [GlassKnobs] = []
-        let n: [A11yNode] = []
-        let d_owner: buf<DisplayMetrics> = std.buf.new<DisplayMetrics>()
-        let d: [DisplayMetrics] = std.buf.slice_mut<DisplayMetrics>(mut d_owner, 0u64, 0u64)
-        let _ = capabilities()
-        let _ = now_ns()
-        let _ = open(0u64, 0u64, b, 0u64)
-        let _ = close_win(0u64)
-        let _ = adopt(0u64)
-        let _ = set_visible(0u64, 0u64)
-        let _ = set_title_win(0u64, b)
-        let _ = set_theme(0u64, 0u64)
-        let _ = set_window_level(0u64, 0u64)
-        set_logical_size(0u64, 0u32, 0u32)
-        let _ = set_min_size(0u64, 0.0f32, 0.0f32)
-        let _ = set_cursor(0u64, 0u32)
-        let _ = set_overlay_hits(0u64, c, 0u64)
-        let _ = toggle_fullscreen(0u64)
-        let _ = post_event(0u64, 0u64, 0u64, 0i64, 0i64)
-        let _ = poll(0u64, 0u64, mut evs)
-        let _ = poll_live(0u64, 0u64, mut evs, Option<std.ffi.Ptr<u8>>.None, 0u64)
-        wait_ms(0u64)
-        let _ = present_frame(0u64, q, t, b, r, b, b, im, c, 0u64, 0u64)
-        let _ = gpu_fence(0u64, 0u64)
-        let _ = font(0u64, 0u64, b, 0u64)
-        let _ = field_offsets(0u64, b, 0.0f32, 0u64, u, mut f)
-        let _ = clipboard_read(0u64, mut b)
-        let _ = clipboard_write(0u64, b)
-        let _ = measure_text(0u64, b, 0.0f32, 0u64, b)
-        let _ = font_metrics(0u64, 0.0f32, 0u64, mut f)
-        let _ = image(0u64, 0u64, b, 0u64, 0u64)
-        let _ = release_image(0u64, 0u64)
-        let _ = screenshot(0u64, b)
-        let _ = read_pixels(0u64, mut b)
-        let _ = display_at_pointer(0u64, mut d)
-        let _ = window_display(0u64, mut d)
-        let _ = set_ui_scale(0u64, 0u64)
-        let _ = ui_scale(0u64)
-        let _ = register_hotkey(0u64, 0u64, 0u64, 0u64)
-        let _ = unregister_hotkey(0u64, 0u64)
-        let _ = set_glass(0u64, g)
-        let _ = upload_external(0u64, 0u64, b, 0u64, 0u64, 0u64, 0u64)
-        let _ = clear_external(0u64, 0u64)
-        let _ = evict_icon(0u64, b)
-        let _ = haptic(0u64, 0u64)
-        let _ = set_screen_share_private(0u64, 0u64)
-        let _ = set_dock_icon_visible(0u64, 0u64)
-        let _ = panel_has_key_focus(0u64)
-        let _ = panel_origin(0u64, mut f)
-        let _ = set_panel_origin(0u64, 0.0f32, 0.0f32)
-        let _ = hide_to_app(0u64, 0i32)
-        let _ = launch_prev_pid(0u64)
-        let _ = reload_shaders(0u64, b)
-        let _ = shader_reload_status(0u64, mut b)
-        let _ = a11y_update(0u64, n, u, b, 0u64, 0u64)
-        let _ = a11y_announce(0u64, b, 0u64)
-        let _ = set_ime_cursor(0u64, i)
-        let _ = ime_preedit(0u64, mut b)
-        let _ = ime_commit(0u64, mut b)
-        let _ = watch_fd(0u64, 0i32, 0u32)
-        let _ = rearm_fd(0u64)
-        let _ = unwatch_fd(0u64)
-        let _ = font_features(0u64, 0u64, b)
-
-    }
-    "##
-}
-
 pub fn mac_ffi_stub_tbd() -> str {
     r##"--- !tapi-tbd
 tbd-version: 4
@@ -1296,10 +1213,6 @@ pub fn mac_ffi_empty_c() -> str {
 
 priv fn zigcc_is_skipped_mac_source(a: str) -> bool {
     std.text.ends_with(a, "shell_mac.m") || std.text.ends_with(a, "metal_mac.m") || std.text.ends_with(a, "a11y_mac.m")
-}
-
-pub fn ffi_unix_stubs_c() -> str {
-    "extern int *__errno_location(void);\nint *__errno(void) { return __errno_location(); }\n"
 }
 
 pub fn ffi_win_stubs_c() -> str {
@@ -1339,7 +1252,7 @@ void WakeByAddressAll(PVOID Address) { (void)Address; }
 
 priv fn zigcc_is_skipped_source(a: str) -> bool {
     std.text.ends_with(a, "shell_mac.m") || std.text.ends_with(a, "metal_mac.m") || std.text.ends_with(a, "a11y_mac.m")
-        || std.text.ends_with(a, "shell_linux.c") || std.text.ends_with(a, "wgpu_linux.c")
+        || std.text.ends_with(a, "wayland_stubs.c") || std.text.ends_with(a, "shell_linux.c") || std.text.ends_with(a, "wgpu_linux.c")
         || std.text.ends_with(a, "text_linux.c") || std.text.ends_with(a, "a11y_linux.c")
         || std.text.ends_with(a, "protocols_linux.c")
         || std.text.ends_with(a, "d3d12_win.c") || std.text.ends_with(a, "text_win.c")
@@ -1633,9 +1546,6 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if target == "x86_64-windows-gnu" || target == "aarch64-windows-gnu" {
             out.push("${stage}/win_stubs.c")
-        }
-        if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" {
-            out.push("${stage}/unix_stubs.c")
         }
         if target == "aarch64-linux-android" {
             out.push("-Wl,-z,undefs")

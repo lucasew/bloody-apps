@@ -27,7 +27,7 @@ The repo pins its toolchain in `mise.toml`:
 mise install
 ```
 
-Tools: `github:anomalyco/blood@0.0.19`, `conda:clang@23.1.7`, and `zig@0.15.2`.
+Tools: `github:anomalyco/blood@0.0.22`, `conda:clang@23.1.7`, and `zig@0.15.2`.
 
 Packaging is self-contained inside Blood: Linux AppImage trailers, macOS/iOS bundles,
 the IPA stored ZIP, the Android binary Android XML manifest, and the APK stored ZIP
@@ -126,7 +126,7 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
 ## Scope and caveats
 
 - Desktop targets produce self-contained artifacts from Blood binaries today.
-- Blood 0.0.19 is pre-alpha. `pkg/ui/android` and `pkg/ui/ios` currently ship the
+- Blood 0.0.22 is pre-alpha. `pkg/ui/android` and `pkg/ui/ios` currently ship the
   surface drivers and host adapters, but the public mobile app entry glue is still
   evolving. `build android-<arch>-apk` and `build ios-<arch>-ipa` fully package an existing Blood/native
   library or `.app`; building the mobile runtime from a desktop-only Blood project
@@ -154,10 +154,9 @@ mise run lint
 mise run ci
 ```
 
-Use `--release` for native tests with this toolchain: Blood 0.0.19 built in
-debug mode links its thread-local allocator counter against the precompiled
-std archive with conda's GNU ld and hits a TLS definition mismatch. Release
-mode links cleanly.
+Use `--release` for native tests with this toolchain: Blood built in debug mode
+links its thread-local allocator counter against the precompiled std archive with
+conda's GNU ld and hits a TLS definition mismatch. Release mode links cleanly.
 
 ## Examples
 

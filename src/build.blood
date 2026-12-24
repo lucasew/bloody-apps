@@ -270,7 +270,7 @@ priv fn resolve_binary(cfg: Config, base: str, opts: BuildOptions, target: str, 
     }
     if target == "darwin" && !std.os.macos() {
         if !env_nonempty("SDKROOT") || !env_nonempty("BLOOD_CC") {
-            fail .Unsupported { message: "cross-building darwin needs an Apple SDK and Apple-target compiler: set SDKROOT and BLOOD_CC (for example osxcross), or pass --binary PATH; pkg/ui's mac host is Objective-C/AppKit/Metal and Blood 0.0.19 cannot link Mach-O without a Darwin linker" }
+            fail .Unsupported { message: "cross-building darwin needs an Apple SDK and Apple-target compiler: set SDKROOT and BLOOD_CC (for example osxcross), or pass --binary PATH; pkg/ui's mac host is Objective-C/AppKit/Metal and Blood cannot link Mach-O without a Darwin linker" }
         }
     }
     if target == "windows" && !std.os.windows() {
@@ -441,10 +441,9 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     } else {
         std.text.replace(stub_ffi_host_source(platform), "namespace bloody_ffi_host\n", "")
     }
-    let keep = mac_ffi_keep_block()
     let before = raw[0u64..open + 1u64].clone()
     let after = raw[open + 1u64..raw.len].clone()
-    let wired = "${before}\n    ${keep}\n${after}\n${host_src}\n"
+    let wired = "${before}\n${after}\n${host_src}\n"
     write_text(main_path, wired)?
     make_dir_all(std.path.join(stage, "macstubs"))?
     write_text(std.path.join(stage, "macstubs/libobjc.tbd"), mac_ffi_stub_tbd())?
@@ -453,7 +452,6 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     } else {
         write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
         write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
-        write_text(std.path.join(stage, "unix_stubs.c"), ffi_unix_stubs_c())?
     }
 }
 
