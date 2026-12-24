@@ -377,6 +377,23 @@ priv fn copy_project_files(src: str, dst: str) -> () needs { std.sys.Fs } fails 
     }
 }
 
+priv fn stage_examples_workspace(base: str, stage: str) -> () needs { std.sys.Fs } fails { Error } {
+    let workspace_lock = std.path.join(base, "../../package.lock")
+    if exists_quiet(workspace_lock) {
+        write_text(std.path.join(stage, "package.lock"), read_text(workspace_lock)?)?
+    }
+    let manifest = std.path.join(base, "package.blood")
+    if !exists_quiet(manifest) { return }
+    let raw = read_text(manifest)?
+    if !raw.contains("examples_shared") { return }
+    let shared = std.path.join(base, "../../shared")
+    if !exists_quiet(std.path.join(shared, "package.blood")) {
+        fail .NotFound { message: "examples_shared package not found next to examples/app: $shared" }
+    }
+    copy_project_files(shared, std.path.join(stage, "shared"))?
+    write_text(std.path.join(stage, "workspace.blood"), "Workspace {\n    members: [\".\", \"shared\"]\n}\n")?
+}
+
 priv fn manifest_has_ffi(raw: str) -> bool {
     let start = 0u64
     let i = 0u64
@@ -467,6 +484,7 @@ priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, pl
     let zig = find_zig()?
     let stage = prepare_out_dir(std.path.join(std.path.join(base, "dist"), ".cross-${tag}"), true)?
     copy_project_files(base, stage)?
+    stage_examples_workspace(base, stage)?
     ensure_ffi_manifest(std.path.join(stage, "package.blood"))?
     let main_path = std.path.join(stage, "main.blood")
     if !exists(main_path)? {

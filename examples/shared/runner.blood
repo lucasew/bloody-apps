@@ -1,0 +1,52 @@
+// Shared runtime helpers for the example apps.
+namespace examples_shared
+
+/// Runs an animated `ui.App` with a fixed poll interval. `advance(state, dt_ns, elapsed_ns)`
+/// produces the next state on every frame; window creation, event polling, invalidate/step and
+/// present are handled here.
+pub fn run_animated<S: ui.App<Msg> + std.Copy, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    move initial: S,
+    wait_ms: u64,
+    advance: |S, u64, u64| -> S,
+) -> u8 needs { ui.WindowHost } {
+    let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    let st = move initial
+    let scene = ui.Scene.open<Msg>(64u64, w, h)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        16,
+        ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+    )
+    let text = ui.OutlineText { advance: 8.5 }
+    let start = std.perf.now_ns()
+    let last = start
+    scene.invalidate()
+    let kind = scene.step(st, mut sh, text)
+    if !(kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut scene, kind, scene.wants_frame())
+    }
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
+            sh.poll_inputs(wait_ms, mut into, mut scene, mut st, text)
+        }
+        if !open { break }
+        let now = std.perf.now_ns()
+        let elapsed = if now >= start { now - start } else { 0u64 }
+        let dt = if now >= last { now - last } else { 0u64 }
+        let next = advance(st, dt, elapsed)
+        scene.invalidate()
+        let kind = scene.step(next, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut scene, kind, scene.wants_frame())
+        }
+        st = next
+        last = now
+    }
+    sh.close()
+    0u8
+}

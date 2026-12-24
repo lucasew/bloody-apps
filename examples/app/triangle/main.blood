@@ -75,35 +75,13 @@ impl ui.App<Msg> for State {
     }
 }
 
+fn advance(s: State, dt: u64, _elapsed: u64) -> State {
+    let secs = dt.to_f32() / 1_000_000_000.0f32
+    State { rate: s.rate, angle: s.angle + secs * s.rate }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
-        let sh = ui.Window.open(800.0, 600.0, "Triangle", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
-        if !sh.is_open() { return 2u8 }
-        let st = State {}
-        let w = ui.Scene.open<Msg>(64u64, 800.0, 600.0)
-        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-        let text = ui.OutlineText { advance: 8.5 }
-        w.invalidate()
-        let kind = w.step(st, mut sh, text)
-        if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
-        let last = std.perf.now_ns()
-        let open = true
-        while open {
-            open = {
-                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
-                sh.poll_inputs(33u64, mut into, mut w, mut st, text)
-            }
-            if !open { break }
-            let now = std.perf.now_ns()
-            let dt = if now >= last { (now - last).to_f32() / 1_000_000_000.0f32 } else { 0.0f32 }
-            let next = State { rate: st.rate, angle: st.angle + dt * st.rate }
-            w.invalidate()
-            let kind = w.step(next, mut sh, text)
-            if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
-            st.angle = next.angle
-            last = now
-        }
-        sh.close()
-        0u8
+        examples_shared.run_animated("Triangle", 800.0, 600.0, State {}, 33u64, advance)
     }
 }

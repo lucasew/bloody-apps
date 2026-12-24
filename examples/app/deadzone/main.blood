@@ -60,42 +60,14 @@ impl ui.App<Msg> for State {
     }
 }
 
+fn advance(_s: State, _dt: u64, elapsed: u64) -> State {
+    let turns = (elapsed.to_f64() / 1_000_000_000.0) * HUE_TURNS_PER_SECOND
+    let (r, g, b) = wash(turns)
+    State { r, g, b }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
-        let sh = ui.Window.open(480.0, 800.0, "Dead Zone", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
-        if !sh.is_open() { return 2u8 }
-        let st = State {}
-        let w = ui.Scene.open<Msg>(64u64, 480.0, 800.0)
-        let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
-            16,
-            ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
-        )
-        let text = ui.OutlineText { advance: 8.5 }
-        w.invalidate()
-        let kind = w.step(st, mut sh, text)
-        if !(kind is ui.engine.FrameKind.Idle) {
-            let _ = sh.present(mut w, kind, w.wants_frame())
-        }
-        let start_ns = std.perf.now_ns()
-        let open = true
-        while open {
-            open = {
-                let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
-                sh.poll_inputs(33u64, mut into, mut w, mut st, text)
-            }
-            if !open { break }
-            let now = std.perf.now_ns()
-            let elapsed = if now >= start_ns { now - start_ns } else { 0u64 }
-            let turns = (elapsed.to_f64() / 1_000_000_000.0) * HUE_TURNS_PER_SECOND
-            let (r, g, b) = wash(turns)
-            let next = State { r, g, b }
-            w.invalidate()
-            let kind = w.step(next, mut sh, text)
-            if !(kind is ui.engine.FrameKind.Idle) {
-                let _ = sh.present(mut w, kind, w.wants_frame())
-            }
-        }
-        sh.close()
-        0u8
+        examples_shared.run_animated("Dead Zone", 480.0, 800.0, State {}, 33u64, advance)
     }
 }

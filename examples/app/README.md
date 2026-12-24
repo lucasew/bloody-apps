@@ -47,10 +47,13 @@ Native Blood UI apps modelled after lewkit's `examples/app` demos. Each director
 
 ```bash
 cd examples/app/counter
-blood pkg lock
 blood check
 blood run --release
 ```
+
+All examples share one Blood workspace under `examples/` (`examples/workspace.blood` and
+`examples/package.lock`) plus the reusable `examples_shared` runner package. Refresh the
+workspace lock from `examples/` with `blood pkg lock` after dependency changes.
 
 Or package it with the repo CLI from the example directory:
 

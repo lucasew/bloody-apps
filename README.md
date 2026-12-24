@@ -183,3 +183,5 @@ Thirty-eight native Blood UI examples live under `examples/app`, covering every 
 | `src/naming.blood` | Product, package, path, and artifact naming |
 | `src/main.blood` | CLI: `new`, `build`, `run`, `show`, `desktop`, `create`, `version`, `help` |
 | `src/*_tests.blood` | Unit tests for config, capabilities, scaffolding, packaging, templates, desktop, trailer |
+| `examples/workspace.blood` | Shared examples workspace; `examples/package.lock` holds one lock for all demo apps |
+| `examples/shared/runner.blood` | Shared `examples_shared.run_animated` window/event loop for animated examples |
