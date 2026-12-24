@@ -1,0 +1,155 @@
+namespace ndarray
+
+/// Errors raised while building or evaluating a tensor graph.
+@derive(Eq, Show, Copy) pub enum Error {
+    Shape,
+    Axis,
+    Size,
+    Expand,
+    Pad,
+    Shrink,
+    Index,
+    Op,
+    Type,
+}
+
+/// Tensor element type.
+@derive(Eq, Show, Copy) pub enum DType {
+    F32,
+    I32,
+    U8,
+}
+
+pub fn DType.size(d: DType) -> u64 {
+    match d {
+        DType.U8 => 1u64,
+        DType.F32 | DType.I32 => 4u64,
+    }
+}
+
+pub fn DType.name(d: DType) -> str {
+    match d {
+        DType.F32 => "f32",
+        DType.I32 => "i32",
+        DType.U8 => "u8",
+    }
+}
+
+/// Dimensions of a tensor. Row-major, with no negative dims once validated.
+@derive(Eq, Show) pub struct Shape {
+    priv dims: Vec<i64>,
+}
+
+pub fn Shape.of(dims: [i64]) -> Shape {
+    let v = Vec.new<i64>()
+    for d in dims { v.push(d) }
+    Shape { dims: v }
+}
+
+pub fn Shape.scalar() -> Shape { Shape.of([]) }
+
+pub fn Shape.rank(s: Shape) -> u64 { s.dims.len() }
+
+pub fn Shape.dim(s: Shape, i: u64) -> i64 { s.dims[i] }
+
+pub fn Shape.dims(s: Shape) -> [i64] { s.dims }
+
+pub fn Shape.size(s: Shape) -> i64 {
+    let n = 1i64
+    for d in s.dims { n *= d }
+    n
+}
+
+pub fn Shape.has_zero(s: Shape) -> bool {
+    for d in s.dims { if d == 0i64 { return true } }
+    false
+}
+
+pub fn Shape.equal(a: Shape, b: Shape) -> bool {
+    if a.dims.len() != b.dims.len() { return false }
+    for i in 0..a.dims.len() {
+        if a.dims[i] != b.dims[i] { return false }
+    }
+    true
+}
+
+pub fn Shape.valid(s: Shape) -> bool {
+    for d in s.dims { if d < 0i64 { return false } }
+    true
+}
+
+/// Replace one -1 wildcard with the dimension that fits `size`.
+pub fn Shape.infer(s: Shape, size: i64) -> Shape fails { Error } {
+    let hole = -1i64
+    let known = 1i64
+    for i in 0..s.dims.len() {
+        let d = s.dims[i]
+        if d == -1i64 {
+            if hole >= 0i64 { fail .Shape }
+            hole = i.to_i64()
+        } else if d < 0i64 {
+            fail .Shape
+        } else {
+            known *= d
+        }
+    }
+    let out = Vec.new<i64>()
+    for i in 0..s.dims.len() {
+        let d = s.dims[i]
+        if d == -1i64 {
+            if known == 0i64 {
+                if size != 0i64 { fail .Size }
+                out.push(0i64)
+            } else {
+                if size % known != 0i64 { fail .Size }
+                out.push(size / known)
+            }
+        } else {
+            out.push(d)
+        }
+    }
+    if hole < 0i64 && known != size { fail .Size }
+    Shape { dims: out }
+}
+
+/// Broadcast two shapes with right-aligned dimensions.
+pub fn Shape.broadcast(a: Shape, b: Shape) -> Shape fails { Error } {
+    let ar = a.dims.len()
+    let br = b.dims.len()
+    let rank = if ar > br { ar } else { br }
+    let out = Vec.new<i64>()
+    for i in 0..rank {
+        let da = if i < rank - ar { 1i64 } else { a.dims[i - (rank - ar)] }
+        let db = if i < rank - br { 1i64 } else { b.dims[i - (rank - br)] }
+        if da == db {
+            out.push(da)
+        } else if da == 1i64 {
+            out.push(db)
+        } else if db == 1i64 {
+            out.push(da)
+        } else {
+            fail .Shape
+        }
+    }
+    Shape { dims: out }
+}
+
+/// Row-major strides for a contiguous buffer of this shape.
+pub fn Shape.strides(s: Shape) -> Vec<i64> {
+    let n = s.dims.len()
+    let out = Vec.new<i64>()
+    for i in 0..n { out.push(0i64) }
+    let acc = 1i64
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        let d = s.dims[i]
+        if d == 1i64 {
+            out[i] = 0i64
+        } else {
+            out[i] = acc
+        }
+        acc *= d
+    }
+    out
+}

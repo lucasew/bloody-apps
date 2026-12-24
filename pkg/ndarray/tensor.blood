@@ -1,0 +1,805 @@
+namespace ndarray
+
+/// The 21 fused ALU operations of the ndarray kernel ISA.
+@derive(Eq, Show, Copy) pub enum Op {
+    Exp2,
+    Log2,
+    Cast,
+    Sin,
+    Sqrt,
+    Recip,
+    Neg,
+    Add,
+    Mul,
+    Idiv,
+    Max,
+    Mod,
+    CmpLt,
+    CmpNe,
+    Xor,
+    Shl,
+    Shr,
+    Or,
+    And,
+    Where,
+    MultiplyAccumulate,
+}
+
+/// A tensor handle: an arena node id plus its element type.
+@derive(Eq, Show, Copy) pub struct Tensor {
+    pub id: u64,
+    pub dtype: DType,
+}
+
+@derive(Copy) enum NodeKind {
+    Const { bits: u32 },
+    Input { slot: u64 },
+    Coord { axis: i64 },
+    Op { op: Op, a: u64, b: u64, c: u64, arity: u64 },
+}
+
+struct Node {
+    kind: NodeKind,
+    dtype: DType,
+    shape: Shape,
+}
+
+/// Arena of lazy tensor nodes and their leaf input buffers.
+pub struct Graph {
+    priv nodes: Vec<Node>,
+    priv inputs: Vec<Vec<u8>>,
+}
+
+pub fn Graph.new() -> Graph {
+    Graph { nodes: Vec.new<Node>(), inputs: Vec.new<Vec<u8>>() }
+}
+
+fn shape_of(g: Graph, t: Tensor) -> Shape fails { Error } {
+    if t.id >= g.nodes.len() { fail .Op }
+    g.nodes[t.id].shape.clone()
+}
+
+pub fn Graph.shape(g: Graph, t: Tensor) -> Shape fails { Error } {
+    shape_of(g, t)?
+}
+
+pub fn Graph.rank(g: Graph, t: Tensor) -> u64 fails { Error } {
+    if t.id >= g.nodes.len() { fail .Op }
+    g.nodes[t.id].shape.rank()
+}
+
+pub fn Graph.size(g: Graph, t: Tensor) -> u64 fails { Error } {
+    let s = shape_of(g, t)?
+    s.size().to_u64()
+}
+
+pub fn Graph.dtype(g: Graph, t: Tensor) -> DType {
+    let _ = g
+    t.dtype
+}
+
+fn shape_count(shape: Shape) -> u64 fails { Error } {
+    if !shape.valid() { fail .Shape }
+    let n = shape.size()
+    if n < 0i64 { fail .Shape }
+    n.to_u64()
+}
+
+fn push_input_node(mut g: Graph, dtype: DType, move data: Vec<u8>, shape: Shape) -> Tensor {
+    let slot = g.inputs.len()
+    g.inputs.push(move data)
+    let id = g.nodes.len()
+    g.nodes.push(Node { kind: NodeKind.Input { slot: slot }, dtype: dtype, shape: shape.clone() })
+    Tensor { id: id, dtype: dtype }
+}
+
+pub fn Graph.input_f32(mut g: Graph, data: [f32], shape: Shape) -> Tensor fails { Error } {
+    if data.len() != shape_count(shape)? { fail .Size }
+    let bytes = Vec.new<u8>()
+    for x in data { bytes.push_u32_le(std.f32.to_bits(x)) }
+    push_input_node(mut g, DType.F32, move bytes, shape)
+}
+
+pub fn Graph.input_i32(mut g: Graph, data: [i32], shape: Shape) -> Tensor fails { Error } {
+    if data.len() != shape_count(shape)? { fail .Size }
+    let bytes = Vec.new<u8>()
+    for x in data { bytes.push_u32_le(x.to_u32()) }
+    push_input_node(mut g, DType.I32, move bytes, shape)
+}
+
+pub fn Graph.input_u8(mut g: Graph, data: [u8], shape: Shape) -> Tensor fails { Error } {
+    if data.len() != shape_count(shape)? { fail .Size }
+    let bytes = Vec.new<u8>()
+    for x in data { bytes.push(x) }
+    push_input_node(mut g, DType.U8, move bytes, shape)
+}
+
+fn push_const_node(mut g: Graph, dtype: DType, bits: u32, shape: Shape) -> Tensor {
+    let id = g.nodes.len()
+    g.nodes.push(Node { kind: NodeKind.Const { bits: bits }, dtype: dtype, shape: shape.clone() })
+    Tensor { id: id, dtype: dtype }
+}
+
+pub fn Graph.const_f32(mut g: Graph, v: f32) -> Tensor {
+    push_const_node(mut g, DType.F32, std.f32.to_bits(v), Shape.scalar())
+}
+
+pub fn Graph.const_i32(mut g: Graph, v: i32) -> Tensor {
+    push_const_node(mut g, DType.I32, v.to_u32(), Shape.scalar())
+}
+
+pub fn Graph.const_u8(mut g: Graph, v: u8) -> Tensor {
+    push_const_node(mut g, DType.U8, v.to_u32(), Shape.scalar())
+}
+
+pub fn Graph.full_f32(mut g: Graph, v: f32, shape: Shape) -> Tensor fails { Error } {
+    let _ = shape_count(shape)?
+    push_const_node(mut g, DType.F32, std.f32.to_bits(v), shape)
+}
+
+pub fn Graph.full_i32(mut g: Graph, v: i32, shape: Shape) -> Tensor fails { Error } {
+    let _ = shape_count(shape)?
+    push_const_node(mut g, DType.I32, v.to_u32(), shape)
+}
+
+pub fn Graph.full_u8(mut g: Graph, v: u8, shape: Shape) -> Tensor fails { Error } {
+    let _ = shape_count(shape)?
+    push_const_node(mut g, DType.U8, v.to_u32(), shape)
+}
+
+pub fn Graph.zeros_f32(mut g: Graph, shape: Shape) -> Tensor fails { Error } {
+    Graph.full_f32(mut g, 0.0f32, shape)?
+}
+
+pub fn Graph.ones_f32(mut g: Graph, shape: Shape) -> Tensor fails { Error } {
+    Graph.full_f32(mut g, 1.0f32, shape)?
+}
+
+/// Logical coordinate on `axis` as an i32 tensor of `shape`.
+pub fn Graph.coord(mut g: Graph, axis: i64, shape: Shape) -> Tensor fails { Error } {
+    let _ = shape_count(shape)?
+    if axis < 0i64 || axis >= shape.rank().to_i64() { fail .Axis }
+    let id = g.nodes.len()
+    g.nodes.push(Node { kind: NodeKind.Coord { axis: axis }, dtype: DType.I32, shape: shape.clone() })
+    Tensor { id: id, dtype: DType.I32 }
+}
+
+fn unary_op(mut g: Graph, op: Op, a: Tensor, think: DType) -> Tensor fails { Error } {
+    if a.id >= g.nodes.len() { fail .Op }
+    let shape = g.nodes[a.id].shape.clone()
+    let id = g.nodes.len()
+    g.nodes.push(Node {
+        kind: NodeKind.Op { op: op, a: a.id, b: 0u64, c: 0u64, arity: 1u64 },
+        dtype: think,
+        shape: shape,
+    })
+    Tensor { id: id, dtype: think }
+}
+
+fn binary_op(mut g: Graph, op: Op, a: Tensor, b: Tensor, think: DType) -> Tensor fails { Error } {
+    if a.id >= g.nodes.len() || b.id >= g.nodes.len() { fail .Op }
+    let sa = g.nodes[a.id].shape.clone()
+    let sb = g.nodes[b.id].shape.clone()
+    let shape = Shape.broadcast(sa, sb)?
+    let id = g.nodes.len()
+    g.nodes.push(Node {
+        kind: NodeKind.Op { op: op, a: a.id, b: b.id, c: 0u64, arity: 2u64 },
+        dtype: think,
+        shape: shape,
+    })
+    Tensor { id: id, dtype: think }
+}
+
+fn ternary_op(mut g: Graph, op: Op, a: Tensor, b: Tensor, c: Tensor, think: DType) -> Tensor fails { Error } {
+    if a.id >= g.nodes.len() || b.id >= g.nodes.len() || c.id >= g.nodes.len() { fail .Op }
+    let sa = g.nodes[a.id].shape.clone()
+    let sb = g.nodes[b.id].shape.clone()
+    let sc = g.nodes[c.id].shape.clone()
+    let ab = Shape.broadcast(sa, sb)?
+    let shape = Shape.broadcast(ab, sc)?
+    let id = g.nodes.len()
+    g.nodes.push(Node {
+        kind: NodeKind.Op { op: op, a: a.id, b: b.id, c: c.id, arity: 3u64 },
+        dtype: think,
+        shape: shape,
+    })
+    Tensor { id: id, dtype: think }
+}
+
+fn require_f32(d: DType) -> bool fails { Error } {
+    if d != DType.F32 { fail .Type }
+    true
+}
+
+fn binary_dtype(op: Op, d: DType) -> DType fails { Error } {
+    match op {
+        Op.Add | Op.Mul | Op.Max => {
+            if d != DType.F32 && d != DType.I32 { fail .Type }
+            d
+        },
+        Op.Idiv | Op.Mod | Op.Xor | Op.Shl | Op.Shr | Op.Or | Op.And => {
+            if d != DType.I32 { fail .Type }
+            DType.I32
+        },
+        Op.CmpLt | Op.CmpNe => {
+            if d != DType.F32 && d != DType.I32 { fail .Type }
+            DType.I32
+        },
+        _ => fail .Op,
+    }
+}
+
+fn same_dtype(a: Tensor, b: Tensor) -> DType fails { Error } {
+    if a.dtype != b.dtype { fail .Type }
+    a.dtype
+}
+
+pub fn Graph.exp2(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    let _ = require_f32(a.dtype)?
+    unary_op(mut g, Op.Exp2, a, DType.F32)?
+}
+
+pub fn Graph.log2(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    let _ = require_f32(a.dtype)?
+    unary_op(mut g, Op.Log2, a, DType.F32)?
+}
+
+pub fn Graph.sin(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    let _ = require_f32(a.dtype)?
+    unary_op(mut g, Op.Sin, a, DType.F32)?
+}
+
+pub fn Graph.sqrt(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    let _ = require_f32(a.dtype)?
+    unary_op(mut g, Op.Sqrt, a, DType.F32)?
+}
+
+pub fn Graph.recip(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    let _ = require_f32(a.dtype)?
+    unary_op(mut g, Op.Recip, a, DType.F32)?
+}
+
+pub fn Graph.neg(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    unary_op(mut g, Op.Neg, a, a.dtype)?
+}
+
+pub fn Graph.cast(mut g: Graph, a: Tensor, to: DType) -> Tensor fails { Error } {
+    unary_op(mut g, Op.Cast, a, to)?
+}
+
+pub fn Graph.cast_f32(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    Graph.cast(mut g, a, DType.F32)?
+}
+
+pub fn Graph.cast_i32(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    Graph.cast(mut g, a, DType.I32)?
+}
+
+pub fn Graph.cast_u8(mut g: Graph, a: Tensor) -> Tensor fails { Error } {
+    Graph.cast(mut g, a, DType.U8)?
+}
+
+pub fn Graph.add(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Add, d)?
+    binary_op(mut g, Op.Add, a, b, out)?
+}
+
+pub fn Graph.mul(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Mul, d)?
+    binary_op(mut g, Op.Mul, a, b, out)?
+}
+
+pub fn Graph.idiv(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Idiv, d)?
+    binary_op(mut g, Op.Idiv, a, b, out)?
+}
+
+pub fn Graph.max(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Max, d)?
+    binary_op(mut g, Op.Max, a, b, out)?
+}
+
+pub fn Graph.mod(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Mod, d)?
+    binary_op(mut g, Op.Mod, a, b, out)?
+}
+
+pub fn Graph.cmp_lt(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.CmpLt, d)?
+    binary_op(mut g, Op.CmpLt, a, b, out)?
+}
+
+pub fn Graph.cmp_ne(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.CmpNe, d)?
+    binary_op(mut g, Op.CmpNe, a, b, out)?
+}
+
+pub fn Graph.xor(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Xor, d)?
+    binary_op(mut g, Op.Xor, a, b, out)?
+}
+
+pub fn Graph.shl(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Shl, d)?
+    binary_op(mut g, Op.Shl, a, b, out)?
+}
+
+pub fn Graph.shr(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Shr, d)?
+    binary_op(mut g, Op.Shr, a, b, out)?
+}
+
+pub fn Graph.or(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.Or, d)?
+    binary_op(mut g, Op.Or, a, b, out)?
+}
+
+pub fn Graph.and(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    let out = binary_dtype(Op.And, d)?
+    binary_op(mut g, Op.And, a, b, out)?
+}
+
+pub fn Graph.div(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    if d == DType.F32 {
+        let inv = Graph.recip(mut g, b)?
+        Graph.mul(mut g, a, inv)?
+    } else if d == DType.I32 {
+        Graph.idiv(mut g, a, b)?
+    } else {
+        fail .Type
+    }
+}
+
+pub fn Graph.equal(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let neq = Graph.cmp_ne(mut g, a, b)?
+    let one = Graph.const_i32(mut g, 1i32)
+    Graph.cmp_ne(mut g, neq, one)?
+}
+
+pub fn Graph.greater_equal(mut g: Graph, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    let lt = Graph.cmp_lt(mut g, a, b)?
+    let one = Graph.const_i32(mut g, 1i32)
+    Graph.cmp_ne(mut g, lt, one)?
+}
+
+/// p.Where(a, b): a where p != 0, else b.
+pub fn Graph.where(mut g: Graph, p: Tensor, a: Tensor, b: Tensor) -> Tensor fails { Error } {
+    if p.dtype != DType.I32 { fail .Type }
+    let d = same_dtype(a, b)?
+    ternary_op(mut g, Op.Where, p, a, b, d)?
+}
+
+/// a*b + c.
+pub fn Graph.multiply_accumulate(mut g: Graph, a: Tensor, b: Tensor, c: Tensor) -> Tensor fails { Error } {
+    let d = same_dtype(a, b)?
+    if c.dtype != d { fail .Type }
+    ternary_op(mut g, Op.MultiplyAccumulate, a, b, c, d)?
+}
+
+// ---- compiled kernel ----
+
+@derive(Copy) enum InstrKind {
+    Const,
+    Coord,
+    Load,
+    Alu,
+}
+
+@derive(Copy) struct Instr {
+    kind: InstrKind,
+    dtype: DType,
+    in_type: DType = DType.F32,
+    op: Op = Op.Add,
+    bits: u32 = 0u32,
+    slot: u64 = 0u64,
+    load: u64 = 0u64,
+    axis: u64 = 0u64,
+    a: u64 = 0u64,
+    b: u64 = 0u64,
+    c: u64 = 0u64,
+}
+
+/// Flattened, typed execution plan for one tensor graph.
+pub struct Kernel {
+    priv instrs: Vec<Instr>,
+    priv loads: Vec<Vec<i64>>,
+    priv out_dtype: DType,
+    priv out_shape: Shape,
+    priv size: u64,
+    priv regs: u64,
+    priv root: u64,
+}
+
+pub fn Kernel.dtype(k: Kernel) -> DType { k.out_dtype }
+pub fn Kernel.shape(k: Kernel) -> Shape { k.out_shape.clone() }
+pub fn Kernel.size(k: Kernel) -> u64 { k.size }
+pub fn Kernel.threads(k: Kernel) -> u64 { let _ = k; 128u64 }
+pub fn Kernel.push_bytes(k: Kernel) -> u64 { let _ = k; 20u64 }
+pub fn Kernel.instruction_count(k: Kernel) -> u64 { k.instrs.len() }
+
+pub fn Graph.compile(g: Graph, t: Tensor) -> Kernel fails { Error } {
+    if t.id >= g.nodes.len() { fail .Op }
+    let out_shape = g.nodes[t.id].shape.clone()
+    let _ = shape_count(out_shape)?
+    let size = out_shape.size().to_u64()
+    let out_rank = out_shape.rank()
+    let n_nodes = g.nodes.len()
+    let reach = Vec.new<bool>()
+    for _ in 0..n_nodes { reach.push(false) }
+    let queue = Vec.new<u64>()
+    queue.push(t.id)
+    reach[t.id] = true
+    let cursor = 0u64
+    while cursor < queue.len() {
+        let nid = queue[cursor]
+        cursor += 1u64
+        match g.nodes[nid].kind {
+            NodeKind.Op { op, a, b, c, arity } => {
+                let _ = op
+                let _ = arity
+                if !reach[a] { reach[a] = true; queue.push(a) }
+                if !reach[b] { reach[b] = true; queue.push(b) }
+                if arity > 2u64 && !reach[c] { reach[c] = true; queue.push(c) }
+            },
+            _ => {},
+        }
+    }
+    let instrs = Vec.new<Instr>()
+    let loads = Vec.new<Vec<i64>>()
+    let reg_of = Vec.new<i64>()
+    for _ in 0..n_nodes { reg_of.push(-1i64) }
+    let nid = 0u64
+    while nid < n_nodes {
+        if reach[nid] {
+            let node = g.nodes[nid]
+            let reg = instrs.len()
+            reg_of[nid] = reg.to_i64()
+            match node.kind {
+                NodeKind.Const { bits } => {
+                    instrs.push(Instr { kind: InstrKind.Const, dtype: node.dtype, bits: bits })
+                },
+                NodeKind.Coord { axis } => {
+                    let nrank = node.shape.rank()
+                    if nrank > out_rank { fail .Shape }
+                    let gaxis = (out_rank - nrank) + axis.to_u64()
+                    if gaxis >= out_rank { fail .Axis }
+                    instrs.push(Instr { kind: InstrKind.Coord, dtype: DType.I32, axis: gaxis })
+                },
+                NodeKind.Input { slot } => {
+                    let nrank = node.shape.rank()
+                    if nrank > out_rank { fail .Shape }
+                    let lead = out_rank - nrank
+                    let strides = Shape.strides(node.shape)
+                    let map = Vec.new<i64>()
+                    for d in 0..out_rank {
+                        if d < lead {
+                            map.push(0i64)
+                        } else {
+                            let j = d - lead
+                            if node.shape.dim(j) == 1i64 {
+                                map.push(0i64)
+                            } else {
+                                map.push(strides[j])
+                            }
+                        }
+                    }
+                    let load_idx = loads.len()
+                    loads.push(move map)
+                    instrs.push(Instr {
+                        kind: InstrKind.Load,
+                        dtype: node.dtype,
+                        slot: slot,
+                        load: load_idx,
+                    })
+                },
+                NodeKind.Op { op, a, b, c, arity } => {
+                    let ra = reg_of[a]
+                    if ra < 0i64 { fail .Op }
+                    let rb = if arity > 1u64 { reg_of[b] } else { 0i64 }
+                    let rc = if arity > 2u64 { reg_of[c] } else { 0i64 }
+                    if arity > 1u64 && rb < 0i64 { fail .Op }
+                    if arity > 2u64 && rc < 0i64 { fail .Op }
+                    let in_type = g.nodes[a].dtype
+                    instrs.push(Instr {
+                        kind: InstrKind.Alu,
+                        dtype: node.dtype,
+                        in_type: in_type,
+                        op: op,
+                        a: ra.to_u64(),
+                        b: rb.to_u64(),
+                        c: rc.to_u64(),
+                    })
+                },
+            }
+        }
+        nid += 1u64
+    }
+    let r = reg_of[t.id]
+    if r < 0i64 { fail .Op }
+    Kernel {
+        instrs: move instrs,
+        loads: move loads,
+        out_dtype: g.nodes[t.id].dtype,
+        out_shape: out_shape,
+        size: size,
+        regs: 0u64,
+        root: r.to_u64(),
+    }
+}
+
+// ---- CPU evaluator ----
+
+fn load_word(data: [u8], dtype: DType, off: i64) -> u32 {
+    if off < 0i64 { return 0u32 }
+    let at = off.to_u64()
+    match dtype {
+        DType.U8 => {
+            if at >= data.len() { 0u32 } else { data[at].to_u32() }
+        },
+        _ => {
+            if at + 4u64 > data.len() { 0u32 } else { std.bytes.load_u32_le(data, at) }
+        },
+    }
+}
+
+fn pack_u8_f32(v: f32) -> u32 {
+    if v <= 0.0f32 { return 0u32 }
+    if v >= 255.0f32 { return 255u32 }
+    v.to_i32().to_u32() & 0xFFu32
+}
+
+fn pack_u8_i32(v: i32) -> u32 {
+    if v < 0i32 { return 0u32 }
+    if v > 255i32 { return 255u32 }
+    v.to_u32()
+}
+
+fn eval_alu(op: Op, in_type: DType, out_type: DType, av: u32, bv: u32, cv: u32) -> u32 {
+    let fa = std.f32.from_bits(av)
+    let fb = std.f32.from_bits(bv)
+    let fc = std.f32.from_bits(cv)
+    let ia = av.to_i32()
+    let ib = bv.to_i32()
+    let ic = cv.to_i32()
+    let as_float = in_type == DType.F32
+    match op {
+        Op.Exp2 => std.f32.to_bits(std.f32.exp2(fa)),
+        Op.Log2 => std.f32.to_bits(std.f32.log2(fa)),
+        Op.Sin => std.f32.to_bits(std.f32.sin(fa)),
+        Op.Sqrt => std.f32.to_bits(std.f32.sqrt(fa)),
+        Op.Recip => std.f32.to_bits(1.0f32 / fa),
+        Op.Neg => {
+            if as_float {
+                std.f32.to_bits(-fa)
+            } else {
+                std.i32.wrapping_sub(0i32, ia).to_u32()
+            }
+        },
+        Op.Cast => {
+            match out_type {
+                DType.U8 => {
+                    if as_float {
+                        pack_u8_f32(fa)
+                    } else if in_type == DType.U8 {
+                        av
+                    } else {
+                        pack_u8_i32(ia)
+                    }
+                },
+                DType.I32 => {
+                    if as_float {
+                        fa.to_i32().to_u32()
+                    } else if in_type == DType.U8 {
+                        (av & 0xFFu32).to_i32().to_u32()
+                    } else {
+                        av
+                    }
+                },
+                DType.F32 => {
+                    if as_float {
+                        av
+                    } else if in_type == DType.U8 {
+                        std.f32.to_bits((av & 0xFFu32).to_i32().to_f32())
+                    } else {
+                        std.f32.to_bits(ia.to_f32())
+                    }
+                },
+            }
+        },
+        Op.Add => {
+            if as_float {
+                std.f32.to_bits(fa + fb)
+            } else {
+                std.i32.wrapping_add(ia, ib).to_u32()
+            }
+        },
+        Op.Mul => {
+            if as_float {
+                std.f32.to_bits(fa * fb)
+            } else {
+                std.i32.wrapping_mul(ia, ib).to_u32()
+            }
+        },
+        Op.Idiv => {
+            if ib == 0i32 { 0u32 } else { (ia / ib).to_u32() }
+        },
+        Op.Max => {
+            if as_float {
+                std.f32.to_bits(std.f32.max(fa, fb))
+            } else {
+                if ia > ib { ia } else { ib }.to_u32()
+            }
+        },
+        Op.Mod => {
+            if ib == 0i32 { 0u32 } else { (ia % ib).to_u32() }
+        },
+        Op.CmpLt => {
+            let t = if as_float { fa < fb } else { ia < ib }
+            if t { 1u32 } else { 0u32 }
+        },
+        Op.CmpNe => {
+            let t = if as_float { fa != fb } else { ia != ib }
+            if t { 1u32 } else { 0u32 }
+        },
+        Op.Xor => (ia ^ ib).to_u32(),
+        Op.Shl => (ia << ib).to_u32(),
+        Op.Shr => (ia >> ib).to_u32(),
+        Op.Or => (ia | ib).to_u32(),
+        Op.And => (ia & ib).to_u32(),
+        Op.Where => {
+            if ia != 0i32 { bv } else { cv }
+        },
+        Op.MultiplyAccumulate => {
+            if as_float {
+                std.f32.to_bits(fa * fb + fc)
+            } else {
+                std.i32.wrapping_add(std.i32.wrapping_mul(ia, ib), ic).to_u32()
+            }
+        },
+    }
+}
+
+pub fn run_kernel_cpu(g: Graph, k: Kernel, mut out: [u8]) fails { Error } {
+    let need = k.size * DType.size(k.out_dtype)
+    if out.len() < need { fail .Size }
+    if k.size == 0u64 { return }
+    let rank = k.out_shape.rank()
+    let coords = Vec.new<i64>()
+    for _ in 0..rank { coords.push(0i64) }
+    let regs = Vec.new<u32>()
+    for _ in 0..k.instrs.len() { regs.push(0u32) }
+    let i = 0u64
+    while i < k.size {
+        let acc = 1u64
+        let d = rank
+        while d > 0u64 {
+            d -= 1u64
+            let dim = k.out_shape.dim(d)
+            if dim == 0i64 {
+                coords[d] = 0i64
+            } else {
+                let ud = dim.to_u64()
+                coords[d] = ((i / acc) % ud).to_i64()
+                acc *= ud
+            }
+        }
+        let ii = 0u64
+        while ii < k.instrs.len() {
+            let ins = k.instrs[ii]
+            match ins.kind {
+                InstrKind.Const => regs[ii] = ins.bits,
+                InstrKind.Coord => {
+                    if ins.axis < rank { regs[ii] = coords[ins.axis].to_u32() } else { regs[ii] = 0u32 }
+                },
+                InstrKind.Load => {
+                    if ins.slot >= g.inputs.len() { fail .Index }
+                    let map = k.loads[ins.load]
+                    let off = 0i64
+                    for d in 0..rank { off += coords[d] * map[d] }
+                    let boff = off * DType.size(ins.dtype).to_i64()
+                    regs[ii] = load_word(g.inputs[ins.slot], ins.dtype, boff)
+                },
+                InstrKind.Alu => {
+                    let av = if ins.a < ii { regs[ins.a] } else { 0u32 }
+                    let bv = if ins.b < ii { regs[ins.b] } else { 0u32 }
+                    let cv = if ins.c < ii { regs[ins.c] } else { 0u32 }
+                    regs[ii] = eval_alu(ins.op, ins.in_type, ins.dtype, av, bv, cv)
+                },
+            }
+            ii += 1u64
+        }
+        let val = regs[k.root]
+        match k.out_dtype {
+            DType.U8 => out[i] = val.to_u8(),
+            _ => {
+                let at = i * 4u64
+                out[at] = (val & 0xFFu32).to_u8()
+                out[at + 1u64] = ((val >> 8u32) & 0xFFu32).to_u8()
+                out[at + 2u64] = ((val >> 16u32) & 0xFFu32).to_u8()
+                out[at + 3u64] = ((val >> 24u32) & 0xFFu32).to_u8()
+            },
+        }
+        i += 1u64
+    }
+}
+
+pub fn Graph.eval_bytes(g: Graph, t: Tensor, mut out: [u8]) fails { Error } {
+    let k = Graph.compile(g, t)?
+    run_kernel_cpu(g, k, mut out)?
+}
+
+pub fn Graph.to_bytes(g: Graph, t: Tensor) -> Vec<u8> fails { Error } {
+    let k = Graph.compile(g, t)?
+    let need = k.size * DType.size(k.out_dtype)
+    let out = Vec.zeroed_u8(need)
+    run_kernel_cpu(g, k, mut out.view_of_mut())?
+    out
+}
+
+pub fn Graph.eval_f32(g: Graph, t: Tensor, mut dst: [f32]) fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.F32 { fail .Type }
+    if dst.len() < k.size { fail .Size }
+    let tmp = Vec.zeroed_u8(k.size * 4u64)
+    run_kernel_cpu(g, k, mut tmp.view_of_mut())?
+    for i in 0..k.size {
+        dst[i] = std.f32.from_bits(std.bytes.load_u32_le(tmp, i * 4u64))
+    }
+}
+
+pub fn Graph.eval_i32(g: Graph, t: Tensor, mut dst: [i32]) fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.I32 { fail .Type }
+    if dst.len() < k.size { fail .Size }
+    let tmp = Vec.zeroed_u8(k.size * 4u64)
+    run_kernel_cpu(g, k, mut tmp.view_of_mut())?
+    for i in 0..k.size {
+        dst[i] = std.bytes.load_u32_le(tmp, i * 4u64).to_i32()
+    }
+}
+
+pub fn Graph.eval_u8(g: Graph, t: Tensor, mut dst: [u8]) fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.U8 { fail .Type }
+    if dst.len() < k.size { fail .Size }
+    run_kernel_cpu(g, k, mut dst)?
+}
+
+pub fn Graph.to_f32(g: Graph, t: Tensor) -> Vec<f32> fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.F32 { fail .Type }
+    let out = Vec.new<f32>()
+    for _ in 0..k.size { out.push(0.0f32) }
+    Graph.eval_f32(g, t, mut out.view_of_mut())?
+    out
+}
+
+pub fn Graph.to_i32(g: Graph, t: Tensor) -> Vec<i32> fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.I32 { fail .Type }
+    let out = Vec.new<i32>()
+    for _ in 0..k.size { out.push(0i32) }
+    Graph.eval_i32(g, t, mut out.view_of_mut())?
+    out
+}
+
+pub fn Graph.to_u8(g: Graph, t: Tensor) -> Vec<u8> fails { Error } {
+    let k = Graph.compile(g, t)?
+    if k.out_dtype != DType.U8 { fail .Type }
+    let out = Vec.zeroed_u8(k.size)
+    run_kernel_cpu(g, k, mut out.view_of_mut())?
+    out
+}
