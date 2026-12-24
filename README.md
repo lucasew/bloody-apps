@@ -133,7 +133,7 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
   may need the matching Blood host adapter exports for your app.
 - Cross builds use pure-Blood FFI WindowHost backends. The macOS host opens a minimal
   AppKit window/event loop; the Android host is a code-less `ANativeActivity` backend with
-  software framebuffer rendering (quads, text, and Gouraud triangles), real Android font
+  software framebuffer rendering (quads, text, Gouraud triangles, and uploaded images), real Android font
   rasterization (`android.graphics` via JNI), density-aware full usable-area layout with
   system-bar/cutout/IME dead-zone insets, and soft-keyboard text input (including Enter and
   backspace key events). Linux and Windows hosts remain linkage-complete stubs until native

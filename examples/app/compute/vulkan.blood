@@ -3,10 +3,32 @@
 namespace vulkan
 
 pub extern service VkSys {
+    @target(os = "linux", os = "macos")
     fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    @target(os = "linux", os = "macos")
     fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    @target(os = "windows")
+    fn win_load(path: std.ffi.CStr) -> u64 = "LoadLibraryA";
+    @target(os = "windows")
+    fn win_sym(handle: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
     fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
+}
+
+fn dyn_open(path: std.ffi.CStr) -> u64 needs { VkSys } {
+    if std.os.target() is .Windows {
+        VkSys.win_load(path)
+    } else {
+        VkSys.dlopen(path, 2i32)
+    }
+}
+
+fn dyn_sym(handle: u64, name: std.ffi.CStr) -> u64 needs { VkSys } {
+    if std.os.target() is .Windows {
+        VkSys.win_sym(handle, name)
+    } else {
+        VkSys.dlsym(handle, name)
+    }
 }
 
 pub extern service VkCall {
@@ -133,7 +155,7 @@ fn zalloc(n: u64) -> u64 needs { std.Unsafe, VkSys, VkCall } {
 // ---- query helpers ----
 
 fn load_symbol(lib: u64, name: std.ffi.CStr) -> u64 needs { std.Unsafe, VkSys, VkCall } {
-    VkSys.dlsym(lib, name)
+    dyn_sym(lib, name)
 }
 
 fn load_function(st: u64, lib: u64, slot: u64, name: std.ffi.CStr) -> bool needs { std.Unsafe, VkSys, VkCall } {
@@ -196,9 +218,13 @@ pub fn device_type(dev: u64) -> u32 needs { std.Unsafe, VkSys, VkCall } {    pro
 
 pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsafe } {
         provide { VkSys, VkCall } {
-            let lib = VkSys.dlopen(std.ffi.cstr_static("libvulkan.so.1"), 2i32)
-            let lib = if lib != 0u64 { lib } else { VkSys.dlopen(std.ffi.cstr_static("libvulkan.so"), 2i32) }
-            let lib = if lib != 0u64 { lib } else { VkSys.dlopen(std.ffi.cstr_static("libvulkan.1.dylib"), 2i32) }
+            let lib = if std.os.target() is .Windows {
+                dyn_open(std.ffi.cstr_static("vulkan-1.dll"))
+            } else {
+                let first = dyn_open(std.ffi.cstr_static("libvulkan.so.1"))
+                let second = if first != 0u64 { first } else { dyn_open(std.ffi.cstr_static("libvulkan.so")) }
+                if second != 0u64 { second } else { dyn_open(std.ffi.cstr_static("libvulkan.1.dylib")) }
+            }
             if lib == 0u64 { return 0u64 }
             let st = zalloc(STATE_SLOTS * 8u64)
             if st == 0u64 { return 0u64 }
