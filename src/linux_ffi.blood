@@ -34,12 +34,12 @@ pub struct ImeCursor { pub b: [u8; 32] }
 pub struct GlassKnobs { pub b: [u8; 28] }
 
 pub extern service LinuxSys {
-    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
-    fn dlopen_raw(path: u64, flags: i32) -> u64 = "dlopen";
-    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
+    fn dlopen_raw(path: std.ffi.Ptr<u8>, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
+    fn dlsym(handle: std.ffi.Ptr<()>, name: std.ffi.CStr) -> Option<std.ffi.Ptr<()>> = "dlsym";
     fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
-    fn getenv(name: std.ffi.CStr) -> u64 = "getenv";
+    fn getenv(name: std.ffi.CStr) -> Option<std.ffi.Ptr<u8>> = "getenv";
     fn usleep(us: u32) -> i32 = "usleep";
 }
 
@@ -234,19 +234,28 @@ fn put_str_cstr(host: u64, text: str, extra: str) -> u64 needs { std.Unsafe } {
     host + OFF_SCRATCH
 }
 fn wr_uslash(addr: u64) needs { std.Unsafe } { wr_u8(addr, 47u8) }
+fn ptr_at<T>(addr: u64) -> std.ffi.Ptr<T> needs { std.Unsafe } { std.ffi.Ptr.from_raw(addr) }
+fn mut_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
 
-fn load_fn(host: u64, lib: u64, slot: u64, name: std.ffi.CStr) -> bool needs { std.Unsafe, LinuxSys } {
-    let f = LinuxSys.dlsym(lib, name)
-    s(host, slot, f)
-    f != 0u64
+fn load_fn(host: u64, lib: std.ffi.Ptr<()>, slot: u64, name: std.ffi.CStr) -> bool needs { std.Unsafe, LinuxSys } {
+    match LinuxSys.dlsym(lib, name) {
+        .Some(f) => {
+            s(host, slot, f.raw())
+            true
+        },
+        .None => {
+            s(host, slot, 0u64)
+            false
+        },
+    }
 }
 
-fn try_env_lib(host: u64, env_name: std.ffi.CStr, name: str) -> u64 needs { std.Unsafe, LinuxSys } {
-    let p = LinuxSys.getenv(env_name)
-    if p == 0u64 { return 0u64 }
+fn try_env_lib(host: u64, env_name: std.ffi.CStr, name: str) -> Option<std.ffi.Ptr<()>> needs { std.Unsafe, LinuxSys } {
+    let .Some(p) = LinuxSys.getenv(env_name) else { return .None }
+    let base = p.raw()
     let n = 0u64
     while n < 1800u64 {
-        let c = rd_u8(p + n)
+        let c = rd_u8(base + n)
         if c == 0u8 { break }
         wr_u8(host + OFF_SCRATCH + n, c)
         n += 1u64
@@ -256,26 +265,34 @@ fn try_env_lib(host: u64, env_name: std.ffi.CStr, name: str) -> u64 needs { std.
     let i = 0u64
     while i < name.len && i < 180u64 { wr_u8(host + OFF_SCRATCH + n + i, name.byte(i)); i += 1u64 }
     wr_u8(host + OFF_SCRATCH + n + i, 0u8)
-    LinuxSys.dlopen_raw(host + OFF_SCRATCH, 258i32)
+    LinuxSys.dlopen_raw(ptr_at(host + OFF_SCRATCH), 258i32)
 }
 
-fn open_lib(host: u64, plain: std.ffi.CStr, name: str) -> u64 needs { std.Unsafe, LinuxSys } {
-    let h = LinuxSys.dlopen(plain, 258i32)
-    if h != 0u64 { return h }
-    let h = try_env_lib(host, std.ffi.cstr_static("NIX_LD_LIBRARY_PATH"), name)
-    if h != 0u64 { return h }
-    let h = try_env_lib(host, std.ffi.cstr_static("LD_LIBRARY_PATH"), name)
-    if h != 0u64 { return h }
+fn open_lib(host: u64, plain: std.ffi.CStr, name: str) -> Option<std.ffi.Ptr<()>> needs { std.Unsafe, LinuxSys } {
+    match LinuxSys.dlopen(plain, 258i32) {
+        .Some(h) => return .Some(h),
+        .None => (),
+    }
+    match try_env_lib(host, std.ffi.cstr_static("NIX_LD_LIBRARY_PATH"), name) {
+        .Some(h) => return .Some(h),
+        .None => (),
+    }
+    match try_env_lib(host, std.ffi.cstr_static("LD_LIBRARY_PATH"), name) {
+        .Some(h) => return .Some(h),
+        .None => (),
+    }
     let dirs: [str; 4] = ["/run/current-system/sw/share/nix-ld/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/lib/x86_64-linux-gnu"]
     for i in 0..4u64 {
         let ptr = put_str_cstr(host, dirs[i], name)
-        let h = LinuxSys.dlopen_raw(ptr, 258i32)
-        if h != 0u64 { return h }
+        match LinuxSys.dlopen_raw(ptr_at(ptr), 258i32) {
+            .Some(h) => return .Some(h),
+            .None => (),
+        }
     }
-    0u64
+    .None
 }
 
-fn load_x11(host: u64, lib: u64) -> bool needs { std.Unsafe, LinuxSys } {
+fn load_x11(host: u64, lib: std.ffi.Ptr<()>) -> bool needs { std.Unsafe, LinuxSys } {
     load_fn(host, lib, F_XOPEN, std.ffi.cstr_static("XOpenDisplay"))
         && load_fn(host, lib, F_XSCREEN, std.ffi.cstr_static("XDefaultScreen"))
         && load_fn(host, lib, F_XROOT, std.ffi.cstr_static("XDefaultRootWindow"))
@@ -303,7 +320,7 @@ fn load_x11(host: u64, lib: u64) -> bool needs { std.Unsafe, LinuxSys } {
         && load_fn(host, lib, F_XFREEGC, std.ffi.cstr_static("XFreeGC"))
 }
 
-fn load_cairo(host: u64, lib: u64) -> bool needs { std.Unsafe, LinuxSys } {
+fn load_cairo(host: u64, lib: std.ffi.Ptr<()>) -> bool needs { std.Unsafe, LinuxSys } {
     load_fn(host, lib, F_CXSURF, std.ffi.cstr_static("cairo_xlib_surface_create"))
         && load_fn(host, lib, F_CCREATE, std.ffi.cstr_static("cairo_create"))
         && load_fn(host, lib, F_CDESTROY, std.ffi.cstr_static("cairo_destroy"))
@@ -957,10 +974,14 @@ fn draw_text(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64, te
 }
 
 fn setup_host(host: u64, w: u64, h: u64, title: [u8]) -> bool needs { std.Unsafe, LinuxSys, XCall, CairoCall } {
-    let libx = open_lib(host, std.ffi.cstr_static("libX11.so.6"), "libX11.so.6")
-    if libx == 0u64 { return false }
-    let libc = open_lib(host, std.ffi.cstr_static("libcairo.so.2"), "libcairo.so.2")
-    if libc == 0u64 { return false }
+    let libx = match open_lib(host, std.ffi.cstr_static("libX11.so.6"), "libX11.so.6") {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let libc = match open_lib(host, std.ffi.cstr_static("libcairo.so.2"), "libcairo.so.2") {
+        .Some(v) => v,
+        .None => return false,
+    }
     if !load_x11(host, libx) { return false }
     if !load_cairo(host, libc) { return false }
     let display = XCall.x1(g(host, F_XOPEN), 0u64)
@@ -1020,7 +1041,7 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
                 let ww = if w < 64u64 { 64u64 } else { w }
                 let hh = if h < 64u64 { 64u64 } else { h }
                 if !setup_host(host, ww, hh, title) {
-                    let _ = LinuxSys.free(std.ffi.MutPtr.from_raw(host))
+                    let _ = LinuxSys.free(mut_at(host))
                     return 0u64
                 }
                 host
@@ -1293,7 +1314,7 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
                 let old_data = g(host, sb + 2u64)
                 let old_surf = g(host, sb + 3u64)
                 if old_surf != 0u64 { let _ = XCall.x1(g(host, F_CSDESTROY), old_surf) }
-                if old_data != 0u64 { LinuxSys.free(std.ffi.MutPtr.from_raw(old_data)) }
+                if old_data != 0u64 { LinuxSys.free(mut_at(old_data)) }
                 let m = LinuxSys.malloc(need)
                 let data = m.raw()
                 if data == 0u64 { s(host, sb + 1u64, 0u64); s(host, sb + 2u64, 0u64); s(host, sb + 3u64, 0u64); s(host, sb + 4u64, 0u64); s(host, sb + 5u64, 0u64); return 0u64 }
@@ -1311,7 +1332,7 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
                     i += 1u64
                 }
                 let surf = XCall.x5(g(host, F_CIMGSURF), data, 0u64, w, h, w * 4u64)
-                if surf == 0u64 { LinuxSys.free(std.ffi.MutPtr.from_raw(data)); return 0u64 }
+                if surf == 0u64 { LinuxSys.free(mut_at(data)); return 0u64 }
                 let use_id = if id == 0u64 { img_next_id(host) } else { id }
                 s(host, sb + 1u64, use_id)
                 s(host, sb + 2u64, data)
@@ -1335,7 +1356,7 @@ pub fn release_image(host: u64, id: u64) -> u64 {
                 let old_data = g(host, sb + 2u64)
                 let old_surf = g(host, sb + 3u64)
                 if old_surf != 0u64 { let _ = XCall.x1(g(host, F_CSDESTROY), old_surf) }
-                if old_data != 0u64 { LinuxSys.free(std.ffi.MutPtr.from_raw(old_data)) }
+                if old_data != 0u64 { LinuxSys.free(mut_at(old_data)) }
                 s(host, sb + 1u64, 0u64)
                 s(host, sb + 2u64, 0u64)
                 s(host, sb + 3u64, 0u64)
