@@ -1436,8 +1436,8 @@ priv fn macho_add_signature_slot(path: str) -> () needs { std.sys.Fs, std.sys.St
     let new_size = dataoff + 16u64
     if dataoff > 0xFFFFFFFFu64 || new_size > 0xFFFFFFFFu64 { return }
     let linkedit_fileoff = macho_u64_at(bytes, linkedit_off + 40u64)
-    while bytes.len() < new_size {
-        bytes.push(0u8)
+    if bytes.len() < new_size {
+        bytes.resize_u8(new_size, 0u8)
     }
     macho_put_u32(mut bytes, 16u64, ncmds + 1u32)
     macho_put_u32(mut bytes, 20u64, sizeofcmds + 16u32)
@@ -1522,7 +1522,7 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             }
             continue
         }
-        if a.contains(".blood/pkgs/") && zigcc_is_skipped_source(a) {
+        if zigcc_is_skipped_source(a) {
             orig = a.clone()
             if target == "aarch64-linux-android" {
                 out.push("${stage}/empty.ll")
@@ -1537,20 +1537,25 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             if a == "-lsynchronization" || a == "-llegacy_stdio_definitions" || a == "-lucrt" || a == "-lvcruntime" || a == "-lmsvcrt" { i += 1u64; continue }
         }
         if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" || target == "aarch64-linux-android" {
-            if a == "-Wl,--push-state" || a == "-Wl,--pop-state" || a == "-Wl,-z,pack-relative-relocs" || a == "-Wl,-z,nopack-relative-relocs" || std.text.starts_with(a, "-Wl,--exclude-libs") || std.text.starts_with(a, "-Wl,--soname") { i += 1u64; continue }
+            if a == "-Wl,--push-state" || a == "-Wl,--pop-state" || a == "-Wl,-z,pack-relative-relocs" || a == "-Wl,-z,nopack-relative-relocs" || std.text.starts_with(a, "-Wl,--exclude-libs") { i += 1u64; continue }
         }
         if a == "-Xlinker" && i + 1u64 < raw_args.len() && (target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" || target == "aarch64-linux-android") {
             let next = raw_args[i + 1u64]
-            if std.text.starts_with(next, "--soname") || std.text.starts_with(next, "--version-script") || std.text.starts_with(next, "--undefined-version") { i += 2u64; continue }
-            out.push(a.clone())
-            out.push(next.clone())
-            i += 2u64
-            continue
-        }
-        if target == "aarch64-linux-android" && std.text.starts_with(a, "-Wl,--soname=") {
-            out.push(std.text.replace(a, "-Wl,--soname=", "-Wl,-soname,"))
-            i += 1u64
-            continue
+            if std.text.starts_with(next, "--soname=") {
+                out.push(std.text.replace(next, "--soname=", "-Wl,-soname,"))
+                i += 2u64
+                continue
+            }
+            if std.text.starts_with(next, "--version-script=") {
+                out.push(std.text.replace(next, "--version-script=", "-Wl,--version-script="))
+                i += 2u64
+                continue
+            }
+            if next == "--undefined-version" {
+                out.push("-Wl,--undefined-version")
+                i += 2u64
+                continue
+            }
         }
         if a == "-c" {
             link = false
