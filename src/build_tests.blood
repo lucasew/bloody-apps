@@ -244,6 +244,7 @@ test "build target dispatch and artifact naming" {
         assert default_artifact_path("/w", cfg, "ios", "arm64", "ipa") == "/w/dist/My-Blood-App_ios_arm64.ipa"
         assert default_artifact_path("/w", cfg, "ios", "arm64", "app") == "/w/dist/My-Blood-App_ios_arm64.app"
         assert default_artifact_path("/w", cfg, "android", "arm64", "apk") == "/w/dist/mybloodapp_android_arm64.apk"
+        assert default_artifact_path("/w", cfg, "android", "armv7", "apk") == "/w/dist/mybloodapp_android_armv7.apk"
         assert default_artifact_path("/w", cfg, "windows", "amd64", "exe") == "/w/dist/My-Blood-App_windows_amd64.exe"
         let opts = BuildOptions.default()
         let bad = try { let _ = build_target("plan9", cfg, "/tmp", opts)?; false } catch { Error.Io { .. } | Error.Json { .. } | Error.Invalid { .. } | Error.NotFound { .. } | Error.AlreadyExists { .. } | Error.Required { .. } | Error.Unsupported { .. } | Error.Usage { .. } => true }
@@ -255,6 +256,9 @@ test "target parser uses os arch medium notation and host default" {
     provide { std.sys.Host } {
         assert parse_target("ios-arm64-ipa")?.display() == "ios-arm64-ipa"
         assert parse_target("android")?.display() == "android-arm64-apk"
+        assert parse_target("android-armv7-apk")?.display() == "android-armv7-apk"
+        assert parse_target("android-armv7a-apk")?.display() == "android-armv7-apk"
+        assert android_abi("armv7")? == "armeabi-v7a"
         assert parse_target("linux-arm64-appimage")?.display() == "linux-arm64-appimage"
         let macos_arch = if host_goos() == "darwin" { host_arch() } else { "arm64" }
         assert parse_target("macos")?.display() == "darwin-${macos_arch}-app"

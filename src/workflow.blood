@@ -437,5 +437,5 @@ pub fn dependent_task(id: u64, label: str, program: str, args: Vec<str>, cwd: st
 
 /// Collect the electroromo host matrix as canonical target names.
 pub fn electroromo_targets() -> Vec<str> {
-    ["linux-amd64-appimage", "linux-arm64-appimage", "darwin-amd64-app", "darwin-arm64-app", "windows-amd64-exe", "windows-arm64-exe", "android-arm64-apk", "ios-arm64-app", "ios-arm64-ipa"]
+    ["linux-amd64-appimage", "linux-arm64-appimage", "darwin-amd64-app", "darwin-arm64-app", "windows-amd64-exe", "windows-arm64-exe", "android-arm64-apk", "android-armv7-apk", "ios-arm64-app", "ios-arm64-ipa"]
 }

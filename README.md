@@ -17,7 +17,8 @@ and an omitted target defaults to the current host target.
 | `ios-<arch>-app` | `dist/<product>_ios_<arch>.app` | Simulator `.app` bundle; `run` uses `xcrun simctl` |
 | `android-<arch>-apk` | `dist/<label>_android_<arch>.apk` | Pure Blood packaging: binary Android XML manifest + stored ZIP written in-process; `<label>` is the last package-id segment |
 
-Architectures are `amd64` or `arm64`. Mobile OS targets without an arch default to `arm64`.
+Architectures are `amd64`, `arm64`, or `armv7` (Android `armeabi-v7a`). Mobile OS targets
+without an arch default to `arm64`.
 
 ## Requirements
 
@@ -40,7 +41,7 @@ platform SDKs:
 - **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc. The runtime dynamically loads `libX11` + `libcairo` (no link-time requirement) and renders the full `pkg/ui` frame stream to an X11 window; it works on X11 desktops and under Sway/Wayland through Xwayland. Library lookup falls back to NixOS `NIX_LD_LIBRARY_PATH` / `nix-ld` paths when needed.
 - **macOS `amd64`/`arm64` `.app`**: pure-Blood FFI WindowHost using `@objc` + `dlopen` for AppKit, linked as Mach-O by `zig cc` (no Xcode/SDK on Linux; native macOS builds can still use the system toolchain).
 - **Windows `amd64`/`arm64` `.exe`**: pure-Blood FFI host linked as PE/COFF by `zig cc` with bundled MinGW libs.
-- **Android `arm64` APK**: staged pure-Blood FFI cdylib plus the in-process binary Android XML manifest and stored ZIP; no NDK, `aapt2`, `zip`, or `zipalign`.
+- **Android `arm64`/`armv7` APK**: staged pure-Blood FFI cdylib plus the in-process binary Android XML manifest and stored ZIP; no NDK, `aapt2`, `zip`, or `zipalign`. `armv7` packs `lib/armeabi-v7a/`.
 - **iOS `arm64` `.app`/`.ipa`**: host-free bundle/package path; `--app PATH` also packages an existing Xcode `.app` directly.
 
 The CLI stages the app with an embedded pure-Blood FFI host and injects a small
@@ -74,6 +75,7 @@ Build and package from the app directory:
 ../dist/bloody-apps build windows-amd64-exe
 ../dist/bloody-apps build windows-arm64-exe
 ../dist/bloody-apps build android-arm64-apk
+../dist/bloody-apps build android-armv7-apk
 ../dist/bloody-apps build ios-arm64-app
 ../dist/bloody-apps build ios-arm64-ipa --out ../dist/Demo.ipa    # or --app path/to/Demo.app
 ```
@@ -89,6 +91,7 @@ Build and run in one command:
 ```bash
 ../dist/bloody-apps run                       # build + run current host target
 ../dist/bloody-apps run android-arm64-apk     # adb install -r + am start NativeActivity
+../dist/bloody-apps run android-armv7-apk     # armeabi-v7a / 32-bit ARM devices
 ../dist/bloody-apps run darwin-arm64-app      # open the .app bundle
 ../dist/bloody-apps run ios-arm64-app         # xcrun simctl install/launch booted simulator
 ../dist/bloody-apps run linux-amd64-appimage -- --some-flag value

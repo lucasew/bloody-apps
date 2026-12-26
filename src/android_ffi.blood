@@ -423,8 +423,8 @@ fn cb_host(activity: std.ffi.Ptr<()>) -> u64 needs { std.Unsafe } {
 fn jni_tab_ok(t: u64) -> bool needs { std.Unsafe, RawJni} {
     if t == 0u64 { return false }
     let p: std.ffi.Ptr<PtrCell> = std.ffi.Ptr.from_raw(t)
-    if p.read_at(0u64).raw.is_null() || p.read_at(1u64).raw.is_null() || p.read_at(2u64).raw.is_null() || p.read_at(3u64).raw.is_null() { return false }
-    !p.read_at(4u64).raw.is_null()
+    if p.read_at(4u64).raw.is_null() || p.read_at(5u64).raw.is_null() || p.read_at(6u64).raw.is_null() || p.read_at(7u64).raw.is_null() || p.read_at(8u64).raw.is_null() { return false }
+    true
 }
 
 fn jni_tab(env: u64) -> u64 needs { std.Unsafe, RawJni} {

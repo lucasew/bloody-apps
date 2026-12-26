@@ -127,13 +127,14 @@ pub fn normalize_goarch(raw: str) -> str fails { Error } {
     match raw.trim() {
         "amd64" | "x86_64" | "x64" => "amd64",
         "arm64" | "aarch64" | "arm64-v8a" => "arm64",
-        other => fail .Unsupported { message: "unknown target arch: $other (use amd64 or arm64)" },
+        "armv7" | "armv7a" | "armeabi-v7a" | "arm" => "armv7",
+        other => fail .Unsupported { message: "unknown target arch: $other (use amd64, arm64, or armv7)" },
     }
 }
 
 fn arch_token(raw: str) -> bool {
     match raw.trim() {
-        "amd64" | "x86_64" | "x64" | "arm64" | "aarch64" | "arm64-v8a" => true,
+        "amd64" | "x86_64" | "x64" | "arm64" | "aarch64" | "arm64-v8a" | "armv7" | "armv7a" | "armeabi-v7a" | "arm" => true,
         _ => false,
     }
 }
@@ -424,7 +425,7 @@ priv fn ensure_ffi_manifest(path: str) -> () needs { std.sys.Fs } fails { Error 
     write_text(path, "${body}    ffi: Ffi { symbols: [\"*\", \"@indirect\"] }\n}\n")?
 }
 
-priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs { std.sys.Fs } fails { Error } {
+priv fn inject_ffi_host(main_path: str, stage: str, platform: str, empty_ll_triple: str) -> () needs { std.sys.Fs } fails { Error } {
     let raw = read_text(main_path)?
     let pos = std.text.find(raw, "pub fn main") catch {
         std.NotFound { .. } => fail .NotFound { message: "main.blood has no `pub fn main` to wire the FFI host into: $main_path" },
@@ -448,14 +449,14 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs {
     make_dir_all(std.path.join(stage, "macstubs"))?
     write_text(std.path.join(stage, "macstubs/libobjc.tbd"), mac_ffi_stub_tbd())?
     if platform == "android" {
-        write_text(std.path.join(stage, "empty.ll"), "target triple = \"aarch64-unknown-linux-android\"\n")?
+        write_text(std.path.join(stage, "empty.ll"), "target triple = \"${empty_ll_triple}\"\n")?
     } else {
         write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
         write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
     }
 }
 
-priv fn ensure_android_stubs(zig: str, stage: str) -> () needs { std.sys.Host } fails { Error } {
+priv fn ensure_android_stubs(zig: str, stage: str, zig_target: str) -> () needs { std.sys.Host } fails { Error } {
     let dir = std.path.join(stage, "andstubs")
     make_dir_all(dir)?
     let empty = std.path.join(stage, "empty.ll")
@@ -463,7 +464,7 @@ priv fn ensure_android_stubs(zig: str, stage: str) -> () needs { std.sys.Host } 
         let out = std.path.join(dir, name)
         if exists(out)? { continue }
         let soname = "-Wl,-soname,${name}"
-        let args: Vec<str> = ["cc", "-target", "aarch64-linux-android", "-nostdlib", "-shared", soname, empty.clone(), "-o", out]
+        let args: Vec<str> = ["cc", "-target", zig_target.clone(), "-nostdlib", "-shared", soname, empty.clone(), "-o", out]
         let res = run_process(zig, args, "")?
         require_success(res, "zig android stub ${name}")?
     }
@@ -473,7 +474,7 @@ priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, pl
     let zig_target = if blood_target.contains("apple") {
         if blood_target.contains("x86_64") { "x86_64-macos" } else { "aarch64-macos" }
     } else if blood_target.contains("android") {
-        "aarch64-linux-android"
+        if blood_target.contains("armv7") { "arm-linux-androideabi" } else { "aarch64-linux-android" }
     } else if blood_target.contains("windows") {
         if blood_target.contains("x86_64") { "x86_64-windows-gnu" } else { "aarch64-windows-gnu" }
     } else if blood_target.contains("x86_64") {
@@ -490,9 +491,12 @@ priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, pl
     if !exists(main_path)? {
         fail .NotFound { message: "main.blood not found for pure-FFI build: $main_path" }
     }
-    inject_ffi_host(main_path, stage, platform)?
+    let empty_ll_triple: str = if platform == "android" {
+        if blood_target.contains("armv7") { "armv7-unknown-linux-android28" } else { "aarch64-unknown-linux-android28" }
+    } else { "" }
+    inject_ffi_host(main_path, stage, platform, empty_ll_triple)?
     if platform == "android" {
-        ensure_android_stubs(zig, stage)?
+        ensure_android_stubs(zig, stage, zig_target)?
     }
     write_text(std.path.join(stage, ".bloody-target"), "${zig_target}\n")?
     let self_exe = try {
@@ -715,8 +719,9 @@ pub fn find_android_home() -> Option<str> needs { std.sys.Host } {
 pub fn android_abi(arch: str) -> str fails { Error } {
     match arch.trim() {
         "arm64" => "arm64-v8a",
+        "armv7" => "armeabi-v7a",
         "amd64" => "x86_64",
-        other => fail .Unsupported { message: "unsupported android arch: $other (use arm64 or amd64)" },
+        other => fail .Unsupported { message: "unsupported android arch: $other (use arm64, armv7, or amd64)" },
     }
 }
 
@@ -837,14 +842,15 @@ pub fn build_android(cfg: Config, base: str, opts: BuildOptions) -> str needs { 
     if mut_opts.lib.trim().len() > 0 {
         return package_android(resolved, base, mut_opts.lib, out, arch)?
     }
-    if arch != "arm64" {
-        fail .Unsupported { message: "Blood cross-compiles android-arm64 only; use android-arm64-apk or pass --lib for another ABI" }
+    if arch != "arm64" && arch != "armv7" {
+        fail .Unsupported { message: "Blood cross-compiles android-arm64 and android-armv7; use android-arm64-apk, android-armv7-apk, or pass --lib for another ABI" }
     }
+    let blood_target = "android-${arch}"
     let stem = package_name(resolved.package_id, resolved.app_name)
     let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
     make_dir_all(build_dir)?
-    let lib = std.path.join(build_dir, "android-arm64/lib${stem}.so")
-    build_cross_ffi(base, lib, "android-arm64", "android-arm64", "android", mut_opts.release, ["--emit", "cdylib"])?
+    let lib = std.path.join(build_dir, "android-${arch}/lib${stem}.so")
+    build_cross_ffi(base, lib, blood_target, "android-${arch}", "android", mut_opts.release, ["--emit", "cdylib"])?
     package_android(resolved, base, lib, out, arch)?
 }
 
