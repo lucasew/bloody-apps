@@ -289,7 +289,7 @@ pub fn create_android(cfg: Config, out_dir: str, force: bool) -> str needs { std
     let resolved = with_defaults(cfg.clone(), ".")?
     let out = prepare_out_dir(out_dir, force)?
     write_text(std.path.join(out, "AndroidManifest.xml"), android_manifest(resolved))?
-    let readme = "# ${resolved.app_name} (Blood Android host)\n\nThe manifest declares a code-less NativeActivity that loads lib${package_name(resolved.package_id, resolved.app_name)}.so (ANativeActivity_onCreate).\n\nBuild and pack an APK with:\n\n  bloody-apps build android-arm64-apk --dir . --lib <path>/lib${package_name(resolved.package_id, resolved.app_name)}.so\n\nThe APK is written entirely in Blood: the binary Android XML manifest and stored ZIP are generated in-process, with no aapt2, zip, or zipalign dependency. Without --lib, Blood builds an android-arm64 cdylib first (set ANDROID_NDK_HOME for that cross-compile).\n"
+    let readme = "# ${resolved.app_name} (Blood Android host)\n\nThe manifest declares a code-less NativeActivity that loads lib${package_name(resolved.package_id, resolved.app_name)}.so (ANativeActivity_onCreate).\n\nBuild and pack an APK with:\n\n  bloody-apps build android-arm64-apk --dir . --lib <path>/lib${package_name(resolved.package_id, resolved.app_name)}.so\n\nThe APK is written entirely in Blood: the binary Android XML manifest and stored ZIP are generated in-process, with no aapt2, zip, or zipalign dependency. Without --lib, the CLI builds an android-arm64 cdylib through its Zig driver, with no Android NDK required.\n"
     write_text(std.path.join(out, "README.md"), readme)?
     out
 }

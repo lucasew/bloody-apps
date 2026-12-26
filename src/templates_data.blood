@@ -36,7 +36,7 @@ From the parent device repo (tool installed on `PATH`):
 bloody-apps build linux      # dist/{{.AppName}}-linux-<arch>.AppImage
 bloody-apps build macos      # dist/{{.AppName}}.app (on macOS)
 bloody-apps build windows    # dist/{{.AppName}}.exe (on Windows)
-bloody-apps build android    # dist/{{.AppName}}.apk (needs Android NDK/SDK)
+bloody-apps build android    # dist/{{.AppName}}.apk (no NDK; SDK/JDK only for APK signing)
 bloody-apps build ios        # dist/{{.AppName}}.ipa (on macOS/Xcode, or --app prebuilt)
 ```
 "#
