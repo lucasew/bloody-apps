@@ -53,13 +53,13 @@ pub struct HostState {
 }
 
 pub extern service Sys {
-    fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
+    fn malloc(n: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "malloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
     @PLATFORM_DECLS@
 }
 
 fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { Sys, std.Unsafe } {
-    let p = Sys.malloc(256u64)
+    let p = Sys.malloc(std.ffi.CSize.from_u64(256u64))
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
     let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let init = HostState {
@@ -295,12 +295,12 @@ pub fn font_features(host: u64, face: u64, features: [u8]) -> u64 { let _ = (hos
     let decls = if platform == "windows" {
         "fn Sleep(ms: u32) = \"Sleep\";\n    fn GetTickCount64() -> u64 = \"GetTickCount64\";"
     } else {
-        "fn usleep(us: u32) -> i32 = \"usleep\";\n    fn time(out: u64) -> i64 = \"time\";"
+        "fn usleep(us: u32) -> i32 = \"usleep\";\n    fn time(out: Option<std.ffi.MutPtr<u64>>) -> i64 = \"time\";"
     }
     let now_expr = if platform == "windows" {
         "provide { Sys } { Sys.GetTickCount64() * 1000000u64 }"
     } else {
-        "provide { Sys } { (Sys.time(0u64) * 1000000000i64).to_u64() }"
+        "provide { Sys } { (Sys.time(Option<std.ffi.MutPtr<u64>>.None) * 1000000000i64).to_u64() }"
     }
     let sleep_body = if platform == "windows" {
         "if wait_ms > 0u64 { let ms = if wait_ms > 10u64 { 10u32 } else { wait_ms.to_u32() }; provide { Sys } { Sys.Sleep(ms) } }"

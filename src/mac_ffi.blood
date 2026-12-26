@@ -14,6 +14,20 @@ pub struct ObjcId { priv raw: u64 }
 
 fn objc_zero() -> ObjcId { ObjcId { raw: 0u64 } }
 
+/// A pointer-width C pointer cell (CoreText/CF globals, pointer arrays).
+@repr(C) @derive(Copy)
+struct PtrCell { pub raw: std.ffi.Ptr<()> }
+
+fn p_at<T>(addr: u64) -> std.ffi.Ptr<T> needs { std.Unsafe } { std.ffi.Ptr.from_raw(addr) }
+fn m_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
+fn pv(v: u64) -> std.ffi.Ptr<()> needs { std.Unsafe } { std.ffi.Ptr.from_raw<()>(v) }
+fn opt_p(o: Option<std.ffi.Ptr<()>>) -> u64 {
+    match o {
+        .Some(p) => p.raw(),
+        .None => 0u64,
+    }
+}
+
 @repr(C) @derive(Copy)
 pub struct NsRect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
@@ -72,12 +86,12 @@ pub struct HostState {
 }
 
 pub extern service CLib {
-    fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
+    fn malloc(n: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "malloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
     fn usleep(us: u32) -> i32 = "usleep";
-    fn dlopen(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
-    fn dlsym(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym";
-    fn sel_registerName(name: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn dlopen(path: std.ffi.CStr, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
+    fn dlsym(handle: std.ffi.Ptr<()>, name: std.ffi.CStr) -> Option<std.ffi.Ptr<()>> = "dlsym";
+    fn sel_registerName(name: std.ffi.CStr) -> std.ffi.Ptr<()> = "sel_registerName";
     fn get_class(name: std.ffi.CStr) -> ObjcId = "objc_getClass";
     fn clock_gettime_nsec_np(clk: u32) -> u64 = "clock_gettime_nsec_np";
 }
@@ -103,9 +117,9 @@ pub extern service AppKit {
 }
 
 pub extern service RawObjc {
-    @indirect fn rect_u64_a(fp: u64, recv: u64, sel: u64, x: f64, y: f64, w: f64, h: f64, a: u64, b: u64, c: u64) -> u64;
-    @indirect fn rect_u64(fp: u64, recv: u64, sel: u64, x: f64, y: f64, w: f64, h: f64) -> u64;
-    @indirect fn size_void(fp: u64, recv: u64, sel: u64, w: f64, h: f64);
+    @indirect fn rect_u64_a(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64, style_mask: std.ffi.CULong, backing: std.ffi.CULong, defer: i32) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn rect_u64(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn size_void(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, w: f64, h: f64);
 }
 
 @repr(C) @derive(Copy)
@@ -166,53 +180,66 @@ pub struct RenderState {
 }
 
 pub extern service MacGfx {
-    @indirect fn bitmap_image(fp: u64, ctx: u64) -> u64;
-    @indirect fn color_space_create(fp: u64) -> u64;
-    @indirect fn bitmap_ctx_create(fp: u64, data: u64, w: u64, h: u64, bpc: u64, bpr: u64, space: u64, info: u32) -> u64;
-    @indirect fn scale_ctm(fp: u64, ctx: u64, sx: f64, sy: f64);
-    @indirect fn save_gstate(fp: u64, ctx: u64);
-    @indirect fn restore_gstate(fp: u64, ctx: u64);
-    @indirect fn clear_rect(fp: u64, ctx: u64, x: f64, y: f64, w: f64, h: f64);
-    @indirect fn fill_rect(fp: u64, ctx: u64, x: f64, y: f64, w: f64, h: f64);
-    @indirect fn set_rgb_fill(fp: u64, ctx: u64, r: f64, g: f64, b: f64, a: f64);
-    @indirect fn begin_path(fp: u64, ctx: u64);
-    @indirect fn move_to(fp: u64, ctx: u64, x: f64, y: f64);
-    @indirect fn arc_to(fp: u64, ctx: u64, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64);
-    @indirect fn close_path(fp: u64, ctx: u64);
-    @indirect fn fill_path(fp: u64, ctx: u64);
-    @indirect fn clip_to_rect(fp: u64, ctx: u64, x: f64, y: f64, w: f64, h: f64);
-    @indirect fn clip(fp: u64, ctx: u64);
-    @indirect fn set_text_pos(fp: u64, ctx: u64, x: f64, y: f64);
-    @indirect fn color_create(fp: u64, space: u64, components: u64) -> u64;
-    @indirect fn cf_str_bytes(fp: u64, alloc: u64, bytes: u64, len: i64, encoding: u32, external: u8) -> u64;
-    @indirect fn cf_dict_create(fp: u64, alloc: u64, keys: u64, vals: u64, count: i64, kcb: u64, vcb: u64) -> u64;
-    @indirect fn cf_attr_str_create(fp: u64, alloc: u64, s: u64, attrs: u64) -> u64;
-    @indirect fn cf_release(fp: u64, obj: u64);
-    @indirect fn font_create_ui(fp: u64, kind: u32, size: f64, lang: u64) -> u64;
-    @indirect fn font_ascent(fp: u64, font: u64) -> f64;
-    @indirect fn font_descent(fp: u64, font: u64) -> f64;
-    @indirect fn font_leading(fp: u64, font: u64) -> f64;
-    @indirect fn font_cap(fp: u64, font: u64) -> f64;
-    @indirect fn line_create(fp: u64, attr: u64) -> u64;
-    @indirect fn line_width(fp: u64, line: u64, asc: u64, desc: u64, lead: u64) -> f64;
-    @indirect fn line_draw(fp: u64, line: u64, ctx: u64);
-    @indirect fn msg_u64_0(fp: u64, recv: u64, sel: u64) -> u64;
-    @indirect fn msg_void_0(fp: u64, recv: u64, sel: u64);
-    @indirect fn msg_void_1(fp: u64, recv: u64, sel: u64, a: u64);
-    @indirect fn msg_image_init(fp: u64, recv: u64, sel: u64, cg: u64, w: f64, h: f64) -> u64;
-    @indirect fn msg_point_0(fp: u64, recv: u64, sel: u64) -> NsPoint;
+    @indirect fn bitmap_image(fp: u64, ctx: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn color_space_create(fp: u64) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn bitmap_ctx_create(fp: u64, data: Option<std.ffi.MutPtr<()>>, w: std.ffi.CSize, h: std.ffi.CSize, bpc: std.ffi.CSize, bpr: std.ffi.CSize, space: std.ffi.Ptr<()>, info: u32) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn scale_ctm(fp: u64, ctx: std.ffi.Ptr<()>, sx: f64, sy: f64);
+    @indirect fn save_gstate(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn restore_gstate(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn clear_rect(fp: u64, ctx: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64);
+    @indirect fn fill_rect(fp: u64, ctx: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64);
+    @indirect fn set_rgb_fill(fp: u64, ctx: std.ffi.Ptr<()>, r: f64, g: f64, b: f64, a: f64);
+    @indirect fn begin_path(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn move_to(fp: u64, ctx: std.ffi.Ptr<()>, x: f64, y: f64);
+    @indirect fn arc_to(fp: u64, ctx: std.ffi.Ptr<()>, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64);
+    @indirect fn close_path(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn fill_path(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn clip_to_rect(fp: u64, ctx: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64);
+    @indirect fn clip(fp: u64, ctx: std.ffi.Ptr<()>);
+    @indirect fn set_text_pos(fp: u64, ctx: std.ffi.Ptr<()>, x: f64, y: f64);
+    @indirect fn color_create(fp: u64, space: std.ffi.Ptr<()>, components: std.ffi.Ptr<f64>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn cf_str_bytes(fp: u64, alloc: Option<std.ffi.Ptr<()>>, bytes: std.ffi.Ptr<u8>, len: std.ffi.CLong, encoding: u32, external: u8) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn cf_dict_create(fp: u64, alloc: Option<std.ffi.Ptr<()>>, keys: std.ffi.Ptr<()>, vals: std.ffi.Ptr<()>, count: std.ffi.CLong, kcb: std.ffi.Ptr<()>, vcb: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn cf_attr_str_create(fp: u64, alloc: Option<std.ffi.Ptr<()>>, s: std.ffi.Ptr<()>, attrs: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn cf_release(fp: u64, obj: std.ffi.Ptr<()>);
+    @indirect fn font_create_ui(fp: u64, kind: u32, size: f64, lang: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn font_ascent(fp: u64, font: std.ffi.Ptr<()>) -> f64;
+    @indirect fn font_descent(fp: u64, font: std.ffi.Ptr<()>) -> f64;
+    @indirect fn font_leading(fp: u64, font: std.ffi.Ptr<()>) -> f64;
+    @indirect fn font_cap(fp: u64, font: std.ffi.Ptr<()>) -> f64;
+    @indirect fn line_create(fp: u64, attr: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn line_width(fp: u64, line: std.ffi.Ptr<()>, asc: Option<std.ffi.MutPtr<f64>>, desc: Option<std.ffi.MutPtr<f64>>, lead: Option<std.ffi.MutPtr<f64>>) -> f64;
+    @indirect fn line_draw(fp: u64, line: std.ffi.Ptr<()>, ctx: std.ffi.Ptr<()>);
+    @indirect fn msg_u64_0(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn msg_void_0(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>);
+    @indirect fn msg_void_1(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, a: std.ffi.Ptr<()>);
+    @indirect fn msg_image_init(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, cg: std.ffi.Ptr<()>, w: f64, h: f64) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn msg_point_0(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>) -> NsPoint;
 }
 
-fn raw_msg_send() -> u64 needs { CLib } {
-    let lib = CLib.dlopen(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
-    CLib.dlsym(lib, std.ffi.cstr_static("objc_msgSend"))
+fn cmalloc(n: u64) -> std.ffi.MutPtr<u8> needs { CLib } {
+    CLib.malloc(std.ffi.CSize.from_u64(n))
+}
+fn dlopen_tok(path: std.ffi.CStr, flags: i32) -> u64 needs { CLib } {
+    opt_p(CLib.dlopen(path, flags))
+}
+fn dlsym_tok(handle: u64, name: std.ffi.CStr) -> u64 needs { std.Unsafe, CLib } {
+    if handle == 0u64 { return 0u64 }
+    opt_p(CLib.dlsym(pv(handle), name))
+}
+fn sel_tok(name: std.ffi.CStr) -> u64 needs { CLib } {
+    CLib.sel_registerName(name).raw()
+}
+
+fn raw_msg_send() -> u64 needs { std.Unsafe, CLib } {
+    let lib = dlopen_tok(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
+    dlsym_tok(lib, std.ffi.cstr_static("objc_msgSend"))
 }
 
 fn dlsym_var_u64(handle: u64, name: std.ffi.CStr) -> u64 needs { CLib, std.Unsafe } {
-    let addr = CLib.dlsym(handle, name)
+    let addr = dlsym_tok(handle, name)
     if addr == 0u64 { return 0u64 }
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(addr)
-    p.read()
+    p_at<PtrCell>(addr).read().raw.raw()
 }
 
 fn free_raw(ptr: u64) needs { std.Unsafe, CLib } {
@@ -228,59 +255,59 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.w = w
     rs.h = h
     rs.scale = 2.0
-    let lib_objc = CLib.dlopen(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
-    let lib_appkit = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/AppKit.framework/AppKit"), 2i32)
-    let cg_a = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"), 2i32)
-    let lib_cg = if cg_a != 0u64 { cg_a } else { CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/CoreGraphics.framework/CoreGraphics"), 2i32) }
-    let ct_a = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/CoreText.framework/CoreText"), 2i32)
-    let lib_ct = if ct_a != 0u64 { ct_a } else { CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/CoreText.framework/CoreText"), 2i32) }
-    let cf_a = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), 2i32)
+    let lib_objc = dlopen_tok(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
+    let lib_appkit = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/AppKit.framework/AppKit"), 2i32)
+    let cg_a = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"), 2i32)
+    let lib_cg = if cg_a != 0u64 { cg_a } else { dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/CoreGraphics.framework/CoreGraphics"), 2i32) }
+    let ct_a = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/CoreText.framework/CoreText"), 2i32)
+    let lib_ct = if ct_a != 0u64 { ct_a } else { dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/ApplicationServices.framework/Frameworks/CoreText.framework/CoreText"), 2i32) }
+    let cf_a = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), 2i32)
     let lib_cf = if cf_a != 0u64 { cf_a } else { lib_appkit }
     if lib_objc == 0u64 || lib_appkit == 0u64 || lib_cg == 0u64 || lib_ct == 0u64 || lib_cf == 0u64 { return rs }
-    rs.f_msg = CLib.dlsym(lib_objc, std.ffi.cstr_static("objc_msgSend"))
+    rs.f_msg = dlsym_tok(lib_objc, std.ffi.cstr_static("objc_msgSend"))
     rs.cls_nsimage = CLib.get_class(std.ffi.cstr_static("NSImage")).raw
-    rs.sel_alloc = CLib.sel_registerName(std.ffi.cstr_static("alloc"))
-    rs.sel_init_image = CLib.sel_registerName(std.ffi.cstr_static("initWithCGImage:size:"))
-    rs.sel_set_image = CLib.sel_registerName(std.ffi.cstr_static("setImage:"))
-    rs.sel_release = CLib.sel_registerName(std.ffi.cstr_static("release"))
-    rs.sel_location = CLib.sel_registerName(std.ffi.cstr_static("locationInWindow"))
-    rs.sel_is_flipped = CLib.sel_registerName(std.ffi.cstr_static("isFlipped"))
-    rs.sel_characters = CLib.sel_registerName(std.ffi.cstr_static("characters"))
-    rs.sel_utf8_string = CLib.sel_registerName(std.ffi.cstr_static("UTF8String"))
+    rs.sel_alloc = sel_tok(std.ffi.cstr_static("alloc"))
+    rs.sel_init_image = sel_tok(std.ffi.cstr_static("initWithCGImage:size:"))
+    rs.sel_set_image = sel_tok(std.ffi.cstr_static("setImage:"))
+    rs.sel_release = sel_tok(std.ffi.cstr_static("release"))
+    rs.sel_location = sel_tok(std.ffi.cstr_static("locationInWindow"))
+    rs.sel_is_flipped = sel_tok(std.ffi.cstr_static("isFlipped"))
+    rs.sel_characters = sel_tok(std.ffi.cstr_static("characters"))
+    rs.sel_utf8_string = sel_tok(std.ffi.cstr_static("UTF8String"))
     rs.key_font_attr = dlsym_var_u64(lib_ct, std.ffi.cstr_static("kCTFontAttributeName"))
     rs.key_fg_attr = dlsym_var_u64(lib_ct, std.ffi.cstr_static("kCTForegroundColorAttributeName"))
-    rs.cb_key = CLib.dlsym(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryKeyCallBacks"))
-    rs.cb_val = CLib.dlsym(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryValueCallBacks"))
-    rs.cg_bitmap_image = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGBitmapContextCreateImage"))
-    rs.cg_color_space = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGColorSpaceCreateDeviceRGB"))
-    rs.cg_bitmap_ctx_create = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGBitmapContextCreate"))
-    rs.cg_scale_ctm = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextScaleCTM"))
-    rs.cg_save = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextSaveGState"))
-    rs.cg_restore = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextRestoreGState"))
-    rs.cg_clear_rect = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextClearRect"))
-    rs.cg_fill_rect = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextFillRect"))
-    rs.cg_rgb_fill = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextSetRGBFillColor"))
-    rs.cg_begin_path = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextBeginPath"))
-    rs.cg_move_to = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextMoveToPoint"))
-    rs.cg_arc_to = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextAddArcToPoint"))
-    rs.cg_close_path = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextClosePath"))
-    rs.cg_fill_path = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextFillPath"))
-    rs.cg_clip_rect = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextClipToRect"))
-    rs.cg_clip = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextClip"))
-    rs.cg_text_pos = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGContextSetTextPosition"))
-    rs.cg_color_create = CLib.dlsym(lib_cg, std.ffi.cstr_static("CGColorCreate"))
-    rs.cf_str_bytes = CLib.dlsym(lib_cf, std.ffi.cstr_static("CFStringCreateWithBytes"))
-    rs.cf_dict_create = CLib.dlsym(lib_cf, std.ffi.cstr_static("CFDictionaryCreate"))
-    rs.cf_attr_str_create = CLib.dlsym(lib_cf, std.ffi.cstr_static("CFAttributedStringCreate"))
-    rs.cf_release = CLib.dlsym(lib_cf, std.ffi.cstr_static("CFRelease"))
-    rs.ct_font_ui = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTFontCreateUIFontForLanguage"))
-    rs.ct_font_ascent = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTFontGetAscent"))
-    rs.ct_font_descent = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTFontGetDescent"))
-    rs.ct_font_leading = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTFontGetLeading"))
-    rs.ct_font_cap = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTFontGetCapHeight"))
-    rs.ct_line_create = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTLineCreateWithAttributedString"))
-    rs.ct_line_width = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTLineGetTypographicBounds"))
-    rs.ct_line_draw = CLib.dlsym(lib_ct, std.ffi.cstr_static("CTLineDraw"))
+    rs.cb_key = dlsym_tok(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryKeyCallBacks"))
+    rs.cb_val = dlsym_tok(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryValueCallBacks"))
+    rs.cg_bitmap_image = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreateImage"))
+    rs.cg_color_space = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorSpaceCreateDeviceRGB"))
+    rs.cg_bitmap_ctx_create = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreate"))
+    rs.cg_scale_ctm = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextScaleCTM"))
+    rs.cg_save = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSaveGState"))
+    rs.cg_restore = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextRestoreGState"))
+    rs.cg_clear_rect = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextClearRect"))
+    rs.cg_fill_rect = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextFillRect"))
+    rs.cg_rgb_fill = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSetRGBFillColor"))
+    rs.cg_begin_path = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextBeginPath"))
+    rs.cg_move_to = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextMoveToPoint"))
+    rs.cg_arc_to = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextAddArcToPoint"))
+    rs.cg_close_path = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextClosePath"))
+    rs.cg_fill_path = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextFillPath"))
+    rs.cg_clip_rect = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextClipToRect"))
+    rs.cg_clip = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextClip"))
+    rs.cg_text_pos = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSetTextPosition"))
+    rs.cg_color_create = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorCreate"))
+    rs.cf_str_bytes = dlsym_tok(lib_cf, std.ffi.cstr_static("CFStringCreateWithBytes"))
+    rs.cf_dict_create = dlsym_tok(lib_cf, std.ffi.cstr_static("CFDictionaryCreate"))
+    rs.cf_attr_str_create = dlsym_tok(lib_cf, std.ffi.cstr_static("CFAttributedStringCreate"))
+    rs.cf_release = dlsym_tok(lib_cf, std.ffi.cstr_static("CFRelease"))
+    rs.ct_font_ui = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontCreateUIFontForLanguage"))
+    rs.ct_font_ascent = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontGetAscent"))
+    rs.ct_font_descent = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontGetDescent"))
+    rs.ct_font_leading = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontGetLeading"))
+    rs.ct_font_cap = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontGetCapHeight"))
+    rs.ct_line_create = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineCreateWithAttributedString"))
+    rs.ct_line_width = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineGetTypographicBounds"))
+    rs.ct_line_draw = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineDraw"))
     if rs.f_msg == 0u64 || rs.cls_nsimage == 0u64 || rs.cg_bitmap_ctx_create == 0u64 ||
        rs.cg_color_space == 0u64 || rs.cg_bitmap_image == 0u64 || rs.cf_str_bytes == 0u64 ||
        rs.cf_dict_create == 0u64 || rs.cf_attr_str_create == 0u64 || rs.cf_release == 0u64 ||
@@ -289,27 +316,27 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
        rs.cb_key == 0u64 || rs.cb_val == 0u64 {
         return rs
     }
-    let color_scratch = CLib.malloc(32u64)
-    let keys_scratch = CLib.malloc(16u64)
-    let vals_scratch = CLib.malloc(16u64)
+    let color_scratch = cmalloc(32u64)
+    let keys_scratch = cmalloc(16u64)
+    let vals_scratch = cmalloc(16u64)
     if color_scratch.raw() == 0u64 || keys_scratch.raw() == 0u64 || vals_scratch.raw() == 0u64 {
         return rs
     }
     rs.color_scratch = color_scratch.raw()
     rs.keys_scratch = keys_scratch.raw()
     rs.vals_scratch = vals_scratch.raw()
-    rs.space = MacGfx.color_space_create(rs.cg_color_space)
+    rs.space = opt_p(MacGfx.color_space_create(rs.cg_color_space))
     if rs.space == 0u64 { return rs }
     let pw = w * 2u64
     let ph = h * 2u64
-    rs.ctx = MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, 0u64, pw, ph, 8u64, 0u64, rs.space, 1u32 | (4u32 << 12u32))
+    rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 1u32 | (4u32 << 12u32)))
     if rs.ctx == 0u64 { return rs }
-    MacGfx.scale_ctm(rs.cg_scale_ctm, rs.ctx, 2.0, 2.0)
+    MacGfx.scale_ctm(rs.cg_scale_ctm, pv(rs.ctx), 2.0, 2.0)
     rs
 }
 
 fn init_render(view: u64, w: u64, h: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, MacGfx } {
-    let p = CLib.malloc(std.mem.size_of<RenderState>())
+    let p = cmalloc(std.mem.size_of<RenderState>())
     if p.raw() == 0u64 { return 0u64 }
     let rp: std.ffi.MutPtr<RenderState> = std.ffi.MutPtr.from_raw(p.raw())
     let rs = create_render(view, w, h)
@@ -326,8 +353,8 @@ fn destroy_render(render: u64) needs { std.Unsafe, CLib, MacGfx } {
     if render == 0u64 { return }
     let rs = read_render(render)
     if rs.cf_release != 0u64 {
-        if rs.ctx != 0u64 { MacGfx.cf_release(rs.cf_release, rs.ctx) }
-        if rs.space != 0u64 { MacGfx.cf_release(rs.cf_release, rs.space) }
+        if rs.ctx != 0u64 { MacGfx.cf_release(rs.cf_release, pv(rs.ctx)) }
+        if rs.space != 0u64 { MacGfx.cf_release(rs.cf_release, pv(rs.space)) }
     }
     free_raw(rs.color_scratch)
     free_raw(rs.keys_scratch)
@@ -366,7 +393,7 @@ fn clamp_radius(v: f32, maxr: f64) -> f64 {
     }
 }
 
-fn rrect_path(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx } {
+fn rrect_path(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx, std.Unsafe } {
     let x0 = x
     let x1 = x + w
     let y0 = rs.h.to_f64() - (y_top + h)
@@ -377,31 +404,31 @@ fn rrect_path(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr
     let tr = clamp_radius(rtr, maxr)
     let br = clamp_radius(rbr, maxr)
     let bl = clamp_radius(rbl, maxr)
-    MacGfx.begin_path(rs.cg_begin_path, rs.ctx)
-    MacGfx.move_to(rs.cg_move_to, rs.ctx, x0 + tl, y1)
-    MacGfx.arc_to(rs.cg_arc_to, rs.ctx, x1, y1, x1, y0, tr)
-    MacGfx.arc_to(rs.cg_arc_to, rs.ctx, x1, y0, x0, y0, br)
-    MacGfx.arc_to(rs.cg_arc_to, rs.ctx, x0, y0, x0, y1, bl)
-    MacGfx.arc_to(rs.cg_arc_to, rs.ctx, x0, y1, x1, y1, tl)
-    MacGfx.close_path(rs.cg_close_path, rs.ctx)
+    MacGfx.begin_path(rs.cg_begin_path, pv(rs.ctx))
+    MacGfx.move_to(rs.cg_move_to, pv(rs.ctx), x0 + tl, y1)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x1, y1, x1, y0, tr)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x1, y0, x0, y0, br)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x0, y0, x0, y1, bl)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x0, y1, x1, y1, tl)
+    MacGfx.close_path(rs.cg_close_path, pv(rs.ctx))
 }
 
-fn fill_rrect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx } {
-    MacGfx.set_rgb_fill(rs.cg_rgb_fill, rs.ctx, cr, cg, cb, ca)
+fn fill_rrect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx, std.Unsafe } {
+    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), cr, cg, cb, ca)
     rrect_path(rs, x, y, w, h, rtl, rtr, rbr, rbl)
-    MacGfx.fill_path(rs.cg_fill_path, rs.ctx)
+    MacGfx.fill_path(rs.cg_fill_path, pv(rs.ctx))
 }
 
-fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx } {
+fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx, std.Unsafe } {
     let maxr = rtl
     let maxr = if rtr > maxr { rtr } else { maxr }
     let maxr = if rbr > maxr { rbr } else { maxr }
     let maxr = if rbl > maxr { rbl } else { maxr }
     if maxr > 0.01f32 {
         rrect_path(rs, x, y, w, h, rtl, rtr, rbr, rbl)
-        MacGfx.clip(rs.cg_clip, rs.ctx)
+        MacGfx.clip(rs.cg_clip, pv(rs.ctx))
     } else {
-        MacGfx.clip_to_rect(rs.cg_clip_rect, rs.ctx, x, rs.h.to_f64() - (y + h), w, h)
+        MacGfx.clip_to_rect(rs.cg_clip_rect, pv(rs.ctx), x, rs.h.to_f64() - (y + h), w, h)
     }
 }
 
@@ -409,7 +436,7 @@ fn get_font(rs: RenderState, size_milli: u16, face: u8) -> u64 needs { MacGfx } 
     let pt = size_milli.to_f64() / 16.0
     let pt = if !(pt > 0.0) || pt < 6.0 { 6.0 } else { pt }
     let kind: u32 = if face == 4u8 || face == 6u8 { 1u32 } else if face == 2u8 || face == 3u8 { 3u32 } else { 2u32 }
-    MacGfx.font_create_ui(rs.ct_font_ui, kind, pt, 0u64)
+    opt_p(MacGfx.font_create_ui(rs.ct_font_ui, kind, pt, Option<std.ffi.Ptr<()>>.None))
 }
 
 fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs { MacGfx, std.Unsafe, CLib } {
@@ -477,7 +504,7 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
     }
     let (fr, fg, fb, fa) = premul_srgb(fr0, fg0, fb0, fa0)
     let (br, bg, bb, ba) = premul_srgb(sr0, sg0, sb0, sa0)
-    MacGfx.save_gstate(rs.cg_save, rs.ctx)
+    MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
     if has_clip { apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3) }
     let bw64 = if bw > 0.0f32 { bw.to_f64() } else { 0.0 }
     if bw64 > 0.01 && ba > 0.001 {
@@ -494,7 +521,7 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
             fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, fr, fg, fb, fa)
         }
     }
-    MacGfx.restore_gstate(rs.cg_restore, rs.ctx)
+    MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
 }
 
 fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_bytes: [u8]) needs { MacGfx, std.Unsafe, CLib } {
@@ -583,38 +610,38 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
     if !(iw > 0.5) || !(ih > 0.5) { return }
     let font = get_font(rs, size_milli, face)
     if font == 0u64 { return }
-    let buf = CLib.malloc(byte_len)
-    if buf.raw() == 0u64 { MacGfx.cf_release(rs.cf_release, font); return }
+    let buf = cmalloc(byte_len)
+    if buf.raw() == 0u64 { MacGfx.cf_release(rs.cf_release, pv(font)); return }
     let k = 0u64
     while k < byte_len {
         buf.write_at(k, text_bytes[byte_off + k])
         k += 1u64
     }
-    let str = MacGfx.cf_str_bytes(rs.cf_str_bytes, 0u64, buf.raw(), byte_len.to_i64(), 0x08000100u32, 0u8)
+    let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(byte_len.to_i64()), 0x08000100u32, 0u8))
     CLib.free(buf)
-    if str == 0u64 { MacGfx.cf_release(rs.cf_release, font); return }
-    let comps: std.ffi.MutPtr<f64> = std.ffi.MutPtr.from_raw(rs.color_scratch)
+    if str == 0u64 { MacGfx.cf_release(rs.cf_release, pv(font)); return }
+    let comps = m_at<f64>(rs.color_scratch)
     comps.write_at(0u64, ra)
     comps.write_at(1u64, ga)
     comps.write_at(2u64, ba)
     comps.write_at(3u64, aa)
-    let color = MacGfx.color_create(rs.cg_color_create, rs.space, rs.color_scratch)
+    let color = opt_p(MacGfx.color_create(rs.cg_color_create, pv(rs.space), p_at<f64>(rs.color_scratch)))
     if color == 0u64 {
-        MacGfx.cf_release(rs.cf_release, str)
-        MacGfx.cf_release(rs.cf_release, font)
+        MacGfx.cf_release(rs.cf_release, pv(str))
+        MacGfx.cf_release(rs.cf_release, pv(font))
         return
     }
-    let keyp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(rs.keys_scratch)
-    keyp.write_at(0u64, rs.key_font_attr)
-    keyp.write_at(1u64, rs.key_fg_attr)
-    let valp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(rs.vals_scratch)
-    valp.write_at(0u64, font)
-    valp.write_at(1u64, color)
-    let attrs = MacGfx.cf_dict_create(rs.cf_dict_create, 0u64, rs.keys_scratch, rs.vals_scratch, 2i64, rs.cb_key, rs.cb_val)
-    let astr = if attrs != 0u64 { MacGfx.cf_attr_str_create(rs.cf_attr_str_create, 0u64, str, attrs) } else { 0u64 }
-    let line = if astr != 0u64 { MacGfx.line_create(rs.ct_line_create, astr) } else { 0u64 }
+    let keyp = m_at<PtrCell>(rs.keys_scratch)
+    keyp.write_at(0u64, PtrCell { raw: pv(rs.key_font_attr) })
+    keyp.write_at(1u64, PtrCell { raw: pv(rs.key_fg_attr) })
+    let valp = m_at<PtrCell>(rs.vals_scratch)
+    valp.write_at(0u64, PtrCell { raw: pv(font) })
+    valp.write_at(1u64, PtrCell { raw: pv(color) })
+    let attrs = opt_p(MacGfx.cf_dict_create(rs.cf_dict_create, Option<std.ffi.Ptr<()>>.None, p_at<()>(rs.keys_scratch), p_at<()>(rs.vals_scratch), std.ffi.CLong.from_i64(2i64), pv(rs.cb_key), pv(rs.cb_val)))
+    let astr = if attrs != 0u64 { opt_p(MacGfx.cf_attr_str_create(rs.cf_attr_str_create, Option<std.ffi.Ptr<()>>.None, pv(str), pv(attrs))) } else { 0u64 }
+    let line = if astr != 0u64 { opt_p(MacGfx.line_create(rs.ct_line_create, pv(astr))) } else { 0u64 }
     if line != 0u64 {
-        MacGfx.save_gstate(rs.cg_save, rs.ctx)
+        MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
         if has_extra {
             let maxr = er0
             let maxr = if er1 > maxr { er1 } else { maxr }
@@ -622,14 +649,14 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
             let maxr = if er3 > maxr { er3 } else { maxr }
             if maxr > 0.01f32 {
                 rrect_path(rs, ex, ey, ew, eh, er0, er1, er2, er3)
-                MacGfx.clip(rs.cg_clip, rs.ctx)
+                MacGfx.clip(rs.cg_clip, pv(rs.ctx))
             }
         }
-        MacGfx.clip_to_rect(rs.cg_clip_rect, rs.ctx, ix, rs.h.to_f64() - (iy + ih), iw, ih)
-        let asc = MacGfx.font_ascent(rs.ct_font_ascent, font)
-        let desc = MacGfx.font_descent(rs.ct_font_descent, font)
-        let cap = MacGfx.font_cap(rs.ct_font_cap, font)
-        let tw = MacGfx.line_width(rs.ct_line_width, line, 0u64, 0u64, 0u64)
+        MacGfx.clip_to_rect(rs.cg_clip_rect, pv(rs.ctx), ix, rs.h.to_f64() - (iy + ih), iw, ih)
+        let asc = MacGfx.font_ascent(rs.ct_font_ascent, pv(font))
+        let desc = MacGfx.font_descent(rs.ct_font_descent, pv(font))
+        let cap = MacGfx.font_cap(rs.ct_font_cap, pv(font))
+        let tw = MacGfx.line_width(rs.ct_line_width, pv(line), Option<std.ffi.MutPtr<f64>>.None, Option<std.ffi.MutPtr<f64>>.None, Option<std.ffi.MutPtr<f64>>.None)
         let al = align & 3u8
         let ox = rx.to_f64() + shx
         if al == 1u8 && tw < rw.to_f64() { ox += (rw.to_f64() - tw) * 0.5 }
@@ -640,26 +667,26 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
         } else {
             ry.to_f64() + shy + (rh.to_f64() + asc - desc) * 0.5
         }
-        MacGfx.set_text_pos(rs.cg_text_pos, rs.ctx, ox, rs.h.to_f64() - by)
-        MacGfx.line_draw(rs.ct_line_draw, line, rs.ctx)
-        MacGfx.restore_gstate(rs.cg_restore, rs.ctx)
-        MacGfx.cf_release(rs.cf_release, line)
+        MacGfx.set_text_pos(rs.cg_text_pos, pv(rs.ctx), ox, rs.h.to_f64() - by)
+        MacGfx.line_draw(rs.ct_line_draw, pv(line), pv(rs.ctx))
+        MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
+        MacGfx.cf_release(rs.cf_release, pv(line))
     }
-    if astr != 0u64 { MacGfx.cf_release(rs.cf_release, astr) }
-    if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, attrs) }
-    MacGfx.cf_release(rs.cf_release, color)
-    MacGfx.cf_release(rs.cf_release, str)
-    MacGfx.cf_release(rs.cf_release, font)
+    if astr != 0u64 { MacGfx.cf_release(rs.cf_release, pv(astr)) }
+    if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, pv(attrs)) }
+    MacGfx.cf_release(rs.cf_release, pv(color))
+    MacGfx.cf_release(rs.cf_release, pv(str))
+    MacGfx.cf_release(rs.cf_release, pv(font))
 }
 
 fn present_render(rs: RenderState, quads: [QuadInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect]) needs { MacGfx, CLib, std.Unsafe } {
     if rs.ctx == 0u64 { return }
-    MacGfx.save_gstate(rs.cg_save, rs.ctx)
+    MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
     let w = rs.w.to_f64()
     let h = rs.h.to_f64()
-    MacGfx.clear_rect(rs.cg_clear_rect, rs.ctx, 0.0, 0.0, w, h)
-    MacGfx.set_rgb_fill(rs.cg_rgb_fill, rs.ctx, 0.11, 0.11, 0.12, 1.0)
-    MacGfx.fill_rect(rs.cg_fill_rect, rs.ctx, 0.0, 0.0, w, h)
+    MacGfx.clear_rect(rs.cg_clear_rect, pv(rs.ctx), 0.0, 0.0, w, h)
+    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), 0.11, 0.11, 0.12, 1.0)
+    MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), 0.0, 0.0, w, h)
     let i = 0u64
     while i < quads.len {
         draw_quad(rs, quads[i].b, clips, clips.len)
@@ -670,19 +697,19 @@ fn present_render(rs: RenderState, quads: [QuadInst], runs: [TextRun], text_byte
         draw_run(rs, runs[j].b, clips, clips.len, text_bytes)
         j += 1u64
     }
-    let cgimg = MacGfx.bitmap_image(rs.cg_bitmap_image, rs.ctx)
+    let cgimg = opt_p(MacGfx.bitmap_image(rs.cg_bitmap_image, pv(rs.ctx)))
     if cgimg != 0u64 && rs.view != 0u64 {
-        let obj = MacGfx.msg_u64_0(rs.f_msg, rs.cls_nsimage, rs.sel_alloc)
+        let obj = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(rs.cls_nsimage), pv(rs.sel_alloc)))
         if obj != 0u64 {
-            let img = MacGfx.msg_image_init(rs.f_msg, obj, rs.sel_init_image, cgimg, w, h)
+            let img = opt_p(MacGfx.msg_image_init(rs.f_msg, pv(obj), pv(rs.sel_init_image), pv(cgimg), w, h))
             if img != 0u64 {
-                MacGfx.msg_void_1(rs.f_msg, rs.view, rs.sel_set_image, img)
-                MacGfx.msg_void_0(rs.f_msg, img, rs.sel_release)
+                MacGfx.msg_void_1(rs.f_msg, pv(rs.view), pv(rs.sel_set_image), pv(img))
+                MacGfx.msg_void_0(rs.f_msg, pv(img), pv(rs.sel_release))
             }
         }
-        MacGfx.cf_release(rs.cf_release, cgimg)
+        MacGfx.cf_release(rs.cf_release, pv(cgimg))
     }
-    MacGfx.restore_gstate(rs.cg_restore, rs.ctx)
+    MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
 }
 
 fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f32 needs { MacGfx, CLib, std.Unsafe } {
@@ -692,9 +719,9 @@ fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f
     let face: u8 = if face_raw < 16u64 { face_raw.to_u8() } else { 0u8 }
     let font = get_font(rs, sm, face)
     if font == 0u64 { return 0.0f32 }
-    let buf = CLib.malloc(text.len)
+    let buf = cmalloc(text.len)
     if buf.raw() == 0u64 {
-        MacGfx.cf_release(rs.cf_release, font)
+        MacGfx.cf_release(rs.cf_release, pv(font))
         return 0.0f32
     }
     let k = 0u64
@@ -702,25 +729,25 @@ fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f
         buf.write_at(k, text[k])
         k += 1u64
     }
-    let str = MacGfx.cf_str_bytes(rs.cf_str_bytes, 0u64, buf.raw(), text.len.to_i64(), 0x08000100u32, 0u8)
+    let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(text.len.to_i64()), 0x08000100u32, 0u8))
     CLib.free(buf)
     if str == 0u64 {
-        MacGfx.cf_release(rs.cf_release, font)
+        MacGfx.cf_release(rs.cf_release, pv(font))
         return 0.0f32
     }
-    let keyp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(rs.keys_scratch)
-    keyp.write_at(0u64, rs.key_font_attr)
-    let valp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(rs.vals_scratch)
-    valp.write_at(0u64, font)
-    let attrs = MacGfx.cf_dict_create(rs.cf_dict_create, 0u64, rs.keys_scratch, rs.vals_scratch, 1i64, rs.cb_key, rs.cb_val)
-    let astr = if attrs != 0u64 { MacGfx.cf_attr_str_create(rs.cf_attr_str_create, 0u64, str, attrs) } else { 0u64 }
-    let line = if astr != 0u64 { MacGfx.line_create(rs.ct_line_create, astr) } else { 0u64 }
-    let width = if line != 0u64 { MacGfx.line_width(rs.ct_line_width, line, 0u64, 0u64, 0u64).to_f32() } else { 0.0f32 }
-    if line != 0u64 { MacGfx.cf_release(rs.cf_release, line) }
-    if astr != 0u64 { MacGfx.cf_release(rs.cf_release, astr) }
-    if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, attrs) }
-    MacGfx.cf_release(rs.cf_release, str)
-    MacGfx.cf_release(rs.cf_release, font)
+    let keyp = m_at<PtrCell>(rs.keys_scratch)
+    keyp.write_at(0u64, PtrCell { raw: pv(rs.key_font_attr) })
+    let valp = m_at<PtrCell>(rs.vals_scratch)
+    valp.write_at(0u64, PtrCell { raw: pv(font) })
+    let attrs = opt_p(MacGfx.cf_dict_create(rs.cf_dict_create, Option<std.ffi.Ptr<()>>.None, p_at<()>(rs.keys_scratch), p_at<()>(rs.vals_scratch), std.ffi.CLong.from_i64(1i64), pv(rs.cb_key), pv(rs.cb_val)))
+    let astr = if attrs != 0u64 { opt_p(MacGfx.cf_attr_str_create(rs.cf_attr_str_create, Option<std.ffi.Ptr<()>>.None, pv(str), pv(attrs))) } else { 0u64 }
+    let line = if astr != 0u64 { opt_p(MacGfx.line_create(rs.ct_line_create, pv(astr))) } else { 0u64 }
+    let width = if line != 0u64 { MacGfx.line_width(rs.ct_line_width, pv(line), Option<std.ffi.MutPtr<f64>>.None, Option<std.ffi.MutPtr<f64>>.None, Option<std.ffi.MutPtr<f64>>.None).to_f32() } else { 0.0f32 }
+    if line != 0u64 { MacGfx.cf_release(rs.cf_release, pv(line)) }
+    if astr != 0u64 { MacGfx.cf_release(rs.cf_release, pv(astr)) }
+    if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, pv(attrs)) }
+    MacGfx.cf_release(rs.cf_release, pv(str))
+    MacGfx.cf_release(rs.cf_release, pv(font))
     width
 }
 
@@ -731,11 +758,11 @@ fn render_font_metrics(rs: RenderState, size_pt: f32, face_raw: u64, mut out: [f
     let face: u8 = if face_raw < 16u64 { face_raw.to_u8() } else { 0u8 }
     let font = get_font(rs, sm, face)
     if font == 0u64 { return 0u64 }
-    out[0u64] = MacGfx.font_ascent(rs.ct_font_ascent, font).to_f32()
-    out[1u64] = MacGfx.font_descent(rs.ct_font_descent, font).to_f32()
-    out[2u64] = if rs.ct_font_leading != 0u64 { MacGfx.font_leading(rs.ct_font_leading, font).to_f32() } else { 0.0f32 }
-    out[3u64] = MacGfx.font_cap(rs.ct_font_cap, font).to_f32()
-    MacGfx.cf_release(rs.cf_release, font)
+    out[0u64] = MacGfx.font_ascent(rs.ct_font_ascent, pv(font)).to_f32()
+    out[1u64] = MacGfx.font_descent(rs.ct_font_descent, pv(font)).to_f32()
+    out[2u64] = if rs.ct_font_leading != 0u64 { MacGfx.font_leading(rs.ct_font_leading, pv(font)).to_f32() } else { 0.0f32 }
+    out[3u64] = MacGfx.font_cap(rs.ct_font_cap, pv(font)).to_f32()
+    MacGfx.cf_release(rs.cf_release, pv(font))
     4u64
 }
 
@@ -746,9 +773,9 @@ fn event_text_scalar(host: u64, ev: u64) -> u32 needs { std.Unsafe, MacGfx, CLib
     if st.render == 0u64 { return 0u32 }
     let rs = read_render(st.render)
     if rs.f_msg == 0u64 || rs.sel_characters == 0u64 || rs.sel_utf8_string == 0u64 { return 0u32 }
-    let ns = MacGfx.msg_u64_0(rs.f_msg, ev, rs.sel_characters)
+    let ns = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ev), pv(rs.sel_characters)))
     if ns == 0u64 { return 0u32 }
-    let ptr = MacGfx.msg_u64_0(rs.f_msg, ns, rs.sel_utf8_string)
+    let ptr = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ns), pv(rs.sel_utf8_string)))
     if ptr == 0u64 { return 0u32 }
     let p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(ptr)
     let b0 = p.read()
@@ -778,8 +805,8 @@ fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib }
     if st.render == 0u64 { return 0u64 }
     let rs = read_render(st.render)
     if rs.f_msg == 0u64 || rs.sel_location == 0u64 { return 0u64 }
-    let pt = MacGfx.msg_point_0(rs.f_msg, ev, rs.sel_location)
-    let flipped = MacGfx.msg_u64_0(rs.f_msg, st.view.raw, rs.sel_is_flipped) & 1u64
+    let pt = MacGfx.msg_point_0(rs.f_msg, pv(ev), pv(rs.sel_location))
+    let flipped = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(st.view.raw), pv(rs.sel_is_flipped))) & 1u64
     let y_top = if flipped != 0u64 { pt.y } else { st.height - pt.y }
     let fx = pt.x * 16.0
     let fy = y_top * 16.0
@@ -791,7 +818,7 @@ fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib }
 }
 
 fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
-    let p = CLib.malloc(512u64)
+    let p = cmalloc(512u64)
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
     let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let init = HostState {
@@ -821,7 +848,7 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
     provide { std.Unsafe } {
     provide { std.mem.Arena, CLib, AppKit, RawObjc, MacGfx } {
         let _ = kind
-        let _ = CLib.dlopen(std.ffi.cstr_static("/System/Library/Frameworks/AppKit.framework/AppKit"), 2i32)
+        let _ = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/AppKit.framework/AppKit"), 2i32)
         let app = AppKit.shared_app(CLib.get_class(std.ffi.cstr_static("NSApplication")))
         AppKit.set_activation_policy(app, 0i64)
         AppKit.finish_launching(app)
@@ -829,12 +856,12 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         let hf = h.to_f64()
         let msg_send = raw_msg_send()
         let win_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSWindow")))
-        let win_raw = RawObjc.rect_u64_a(msg_send, win_obj.raw, CLib.sel_registerName(std.ffi.cstr_static("initWithContentRect:styleMask:backing:defer:")), 80.0, 80.0, wf, hf, 15u64, 2u64, 0u64)
+        let win_raw = opt_p(RawObjc.rect_u64_a(msg_send, pv(win_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithContentRect:styleMask:backing:defer:"))), 80.0, 80.0, wf, hf, std.ffi.CULong.from_u64(15u64), std.ffi.CULong.from_u64(2u64), 0i32))
         let win = ObjcId { raw: win_raw }
         let tc = std.ffi.CStr.from_bytes(title) catch { std.Malformed { .. } => std.ffi.cstr_static("App") }
         AppKit.set_title(win, AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), tc))
         let view_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSImageView")))
-        let view_raw = RawObjc.rect_u64(msg_send, view_obj.raw, CLib.sel_registerName(std.ffi.cstr_static("initWithFrame:")), 0.0, 0.0, wf, hf)
+        let view_raw = opt_p(RawObjc.rect_u64(msg_send, pv(view_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithFrame:"))), 0.0, 0.0, wf, hf))
         let view = ObjcId { raw: view_raw }
         AppKit.set_content_view(win, view)
         AppKit.order_front(win, win)
@@ -910,7 +937,7 @@ pub fn set_logical_size(host: u64, w_pt: u32, h_pt: u32) {
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         let msg_send = raw_msg_send()
-        RawObjc.size_void(msg_send, st.window.raw, CLib.sel_registerName(std.ffi.cstr_static("setContentSize:")), w_pt.to_f64(), h_pt.to_f64())
+        RawObjc.size_void(msg_send, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setContentSize:"))), w_pt.to_f64(), h_pt.to_f64())
         st.width = w_pt.to_f64()
         st.height = h_pt.to_f64()
         sp.write(st)
@@ -1218,7 +1245,7 @@ priv fn zigcc_is_skipped_mac_source(a: str) -> bool {
 pub fn ffi_win_stubs_c() -> str {
     r##"typedef unsigned long DWORD;
 typedef void *PVOID;
-typedef unsigned long long SIZE_T;
+typedef __SIZE_TYPE__ SIZE_T;
 typedef int BOOL;
 #define TRUE 1
 #define FALSE 0
