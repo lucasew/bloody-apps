@@ -66,79 +66,146 @@ pub struct JniBitmap {
     pub alpha: u64
 }
 
+/// A pointer-width C pointer cell (`void*`, `JNIEnv*`, `AInputEvent*`, table slot).
+@repr(C) @derive(Copy)
+struct PtrCell { pub raw: std.ffi.Ptr<()> }
+@repr(C) @derive(Copy)
+struct Timespec {
+    pub tv_sec: std.ffi.Ptr<()>
+    pub tv_nsec: std.ffi.Ptr<()>
+}
+@repr(C) @derive(Copy)
+struct ARect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+@repr(C) @derive(Copy)
+struct ANativeWindow_Buffer {
+    pub width: i32
+    pub height: i32
+    pub stride: i32
+    pub format: i32
+    pub bits: std.ffi.MutPtr<()>
+    pub reserved: [u32; 6]
+}
+@repr(C) @derive(Copy)
+struct ANativeActivityCallbacks {
+    pub start: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub resume: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub save_state: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.CSize) -> std.ffi.Ptr<()>>
+    pub pause: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub stop: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub destroy: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub focus: std.ffi.CFn<fn(std.ffi.Ptr<()>, i32) -> ()>
+    pub win_created: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub win_resized: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub win_redraw: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub win_destroyed: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub input_created: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub input_destroyed: std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>
+    pub content_rect: std.ffi.CFn<fn(std.ffi.Ptr<()>, Option<std.ffi.Ptr<()>>) -> ()>
+    pub config: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+    pub low_memory: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>
+}
+@repr(C) @derive(Copy)
+struct ANativeActivity {
+    pub callbacks: std.ffi.MutPtr<ANativeActivityCallbacks>
+    pub vm: std.ffi.Ptr<()>
+    pub env: std.ffi.MutPtr<()>
+    pub clazz: std.ffi.Ptr<()>
+    pub internal_data_path: std.ffi.Ptr<()>
+    pub external_data_path: std.ffi.Ptr<()>
+    pub sdk_version: i32
+    pub instance: std.ffi.MutPtr<()>
+    pub asset_manager: std.ffi.Ptr<()>
+    pub obb_path: std.ffi.Ptr<()>
+}
+
 pub extern service AndSys {
-    fn malloc(n: u64) -> std.ffi.MutPtr<u8> = "malloc";
+    fn malloc(n: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "malloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
-    fn memcpy(dst: std.ffi.MutPtr<u8>, src: std.ffi.Ptr<u8>, n: u64) -> std.ffi.MutPtr<u8> = "memcpy";
-    fn setenv(name: std.ffi.CStr, value: u64, overwrite: i32) -> i32 = "setenv";
-    fn getenv(name: std.ffi.CStr) -> u64 = "getenv";
-    fn pthread_create(tid: u64, attr: u64, start: u64, arg: u64) -> i32 = "pthread_create";
-    fn pthread_detach(tid: u64) -> i32 = "pthread_detach";
+    fn memcpy(dst: std.ffi.MutPtr<u8>, src: std.ffi.Ptr<u8>, n: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "memcpy";
+    fn setenv(name: std.ffi.CStr, value: std.ffi.Ptr<u8>, overwrite: i32) -> i32 = "setenv";
+    fn getenv(name: std.ffi.CStr) -> Option<std.ffi.Ptr<u8>> = "getenv";
+    fn pthread_create(tid: std.ffi.MutPtr<()>, attr: Option<std.ffi.Ptr<()>>, start: std.ffi.CFn<fn(std.ffi.Ptr<()>) -> std.ffi.Ptr<()>>, arg: std.ffi.Ptr<()>) -> i32 = "pthread_create";
+    fn pthread_detach(tid: std.ffi.CULong) -> i32 = "pthread_detach";
     fn usleep(us: u32) -> i32 = "usleep";
-    fn clock_gettime(clk: i32, ts: u64) -> i32 = "clock_gettime";
+    fn clock_gettime(clk: i32, ts: std.ffi.MutPtr<Timespec>) -> i32 = "clock_gettime";
     fn __android_log_write(prio: i32, tag: std.ffi.CStr, text: std.ffi.CStr) -> i32 = "__android_log_write";
 }
 
 pub extern service AndNative {
-    fn window_lock(window: u64, buffer: u64, dirty: u64) -> i32 = "ANativeWindow_lock";
-    fn window_unlock_post(window: u64) -> i32 = "ANativeWindow_unlockAndPost";
-    fn window_set_geometry(window: u64, w: i32, h: i32, format: i32) -> i32 = "ANativeWindow_setBuffersGeometry";
-    fn window_get_width(window: u64) -> i32 = "ANativeWindow_getWidth";
-    fn window_get_height(window: u64) -> i32 = "ANativeWindow_getHeight";
-    fn show_soft_input(activity: u64, flags: i32) = "ANativeActivity_showSoftInput";
-    fn hide_soft_input(activity: u64, flags: i32) = "ANativeActivity_hideSoftInput";
-    fn queue_has_events(q: u64) -> i32 = "AInputQueue_hasEvents";
-    fn queue_get_event(q: u64, out_ev: u64) -> i32 = "AInputQueue_getEvent";
-    fn queue_pre_dispatch(q: u64, ev: u64) -> i32 = "AInputQueue_preDispatchEvent";
-    fn queue_finish(q: u64, ev: u64, handled: i32) = "AInputQueue_finishEvent";
-    fn ev_get_type(ev: u64) -> i32 = "AInputEvent_getType";
-    fn motion_get_action(ev: u64) -> i32 = "AMotionEvent_getAction";
-    fn motion_get_x(ev: u64, idx: u64) -> f32 = "AMotionEvent_getX";
-    fn motion_get_y(ev: u64, idx: u64) -> f32 = "AMotionEvent_getY";
-    fn key_get_action(ev: u64) -> i32 = "AKeyEvent_getAction";
-    fn key_get_keycode(ev: u64) -> i32 = "AKeyEvent_getKeyCode";
-    fn key_get_meta(ev: u64) -> i32 = "AKeyEvent_getMetaState";
+    fn window_lock(window: std.ffi.MutPtr<()>, buffer: std.ffi.MutPtr<ANativeWindow_Buffer>, dirty: Option<std.ffi.MutPtr<()>>) -> i32 = "ANativeWindow_lock";
+    fn window_unlock_post(window: std.ffi.MutPtr<()>) -> i32 = "ANativeWindow_unlockAndPost";
+    fn window_set_geometry(window: std.ffi.MutPtr<()>, w: i32, h: i32, format: i32) -> i32 = "ANativeWindow_setBuffersGeometry";
+    fn window_get_width(window: std.ffi.MutPtr<()>) -> i32 = "ANativeWindow_getWidth";
+    fn window_get_height(window: std.ffi.MutPtr<()>) -> i32 = "ANativeWindow_getHeight";
+    fn show_soft_input(activity: std.ffi.MutPtr<()>, flags: i32) = "ANativeActivity_showSoftInput";
+    fn hide_soft_input(activity: std.ffi.MutPtr<()>, flags: i32) = "ANativeActivity_hideSoftInput";
+    fn queue_has_events(q: std.ffi.MutPtr<()>) -> i32 = "AInputQueue_hasEvents";
+    fn queue_get_event(q: std.ffi.MutPtr<()>, out_ev: std.ffi.MutPtr<()>) -> i32 = "AInputQueue_getEvent";
+    fn queue_pre_dispatch(q: std.ffi.MutPtr<()>, ev: std.ffi.MutPtr<()>) -> i32 = "AInputQueue_preDispatchEvent";
+    fn queue_finish(q: std.ffi.MutPtr<()>, ev: std.ffi.MutPtr<()>, handled: i32) = "AInputQueue_finishEvent";
+    fn ev_get_type(ev: std.ffi.MutPtr<()>) -> i32 = "AInputEvent_getType";
+    fn motion_get_action(ev: std.ffi.MutPtr<()>) -> i32 = "AMotionEvent_getAction";
+    fn motion_get_x(ev: std.ffi.MutPtr<()>, idx: std.ffi.CSize) -> f32 = "AMotionEvent_getX";
+    fn motion_get_y(ev: std.ffi.MutPtr<()>, idx: std.ffi.CSize) -> f32 = "AMotionEvent_getY";
+    fn key_get_action(ev: std.ffi.MutPtr<()>) -> i32 = "AKeyEvent_getAction";
+    fn key_get_keycode(ev: std.ffi.MutPtr<()>) -> i32 = "AKeyEvent_getKeyCode";
+    fn key_get_meta(ev: std.ffi.MutPtr<()>) -> i32 = "AKeyEvent_getMetaState";
 }
 
 pub extern service RawJni {
-    @indirect fn vm_env(fp: u64, vm: u64, out: u64, ver: i32) -> i32;
-    @indirect fn vm_attach(fp: u64, vm: u64, out: u64, args: u64) -> i32;
-    @indirect fn vm_detach(fp: u64, vm: u64) -> i32;
-    @indirect fn u1(fp: u64, a1: u64) -> u64;
-    @indirect fn u2(fp: u64, a1: u64, a2: u64) -> u64;
-    @indirect fn u3(fp: u64, a1: u64, a2: u64, a3: u64) -> u64;
-    @indirect fn u4(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64;
-    @indirect fn u5(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64;
-    @indirect fn v1(fp: u64, a1: u64);
-    @indirect fn v2(fp: u64, a1: u64, a2: u64);
-    @indirect fn v4(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64);
-    @indirect fn v5(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64);
-    @indirect fn b4(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u8;
-    @indirect fn i2(fp: u64, a1: u64, a2: u64) -> i32;
-    @indirect fn i3(fp: u64, a1: u64, a2: u64, a3: u64) -> i32;
-    @indirect fn i4(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> i32;
-    @indirect fn f3(fp: u64, a1: u64, a2: u64, a3: u64) -> f32;
-    @indirect fn f4(fp: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> f32;
+    @indirect fn vm_env(fp: u64, vm: std.ffi.Ptr<()>, out: std.ffi.MutPtr<()>, ver: i32) -> i32;
+    @indirect fn vm_attach(fp: u64, vm: std.ffi.Ptr<()>, out: std.ffi.MutPtr<()>, args: Option<std.ffi.Ptr<()>>) -> i32;
+    @indirect fn vm_detach(fp: u64, vm: std.ffi.Ptr<()>) -> i32;
+    @indirect fn exception_check(fp: u64, env: std.ffi.MutPtr<()>) -> u8;
+    @indirect fn exception_clear(fp: u64, env: std.ffi.MutPtr<()>);
+    @indirect fn find_class(fp: u64, env: std.ffi.MutPtr<()>, name: std.ffi.CStr) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn new_global_ref(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn delete_global_ref(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>);
+    @indirect fn delete_local_ref(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>);
+    @indirect fn new_object(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_method_id(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, name: std.ffi.CStr, sig: std.ffi.CStr) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_static_method_id(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, name: std.ffi.CStr, sig: std.ffi.CStr) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_field_id(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, name: std.ffi.CStr, sig: std.ffi.CStr) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_static_field_id(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, name: std.ffi.CStr, sig: std.ffi.CStr) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_static_object_field(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, fid: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn call_object_method(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn call_int_method(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> i32;
+    @indirect fn call_float_method(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> f32;
+    @indirect fn call_void_method(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>);
+    @indirect fn call_static_object_method(fp: u64, env: std.ffi.MutPtr<()>, cls: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn call_boolean_method(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, mid: std.ffi.Ptr<()>, args: Option<std.ffi.Ptr<()>>) -> u8;
+    @indirect fn new_string(fp: u64, env: std.ffi.MutPtr<()>, chars: std.ffi.Ptr<u16>, len: i32) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn new_int_array(fp: u64, env: std.ffi.MutPtr<()>, len: i32) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn get_int_array_region(fp: u64, env: std.ffi.MutPtr<()>, arr: std.ffi.Ptr<()>, start: i32, len: i32, buf: std.ffi.MutPtr<i32>);
+    @indirect fn get_string_length(fp: u64, env: std.ffi.MutPtr<()>, s: std.ffi.Ptr<()>) -> i32;
+    @indirect fn get_string_region(fp: u64, env: std.ffi.MutPtr<()>, s: std.ffi.Ptr<()>, start: i32, len: i32, buf: std.ffi.MutPtr<u16>);
+    @indirect fn get_int_field(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, fid: std.ffi.Ptr<()>) -> i32;
+    @indirect fn get_float_field(fp: u64, env: std.ffi.MutPtr<()>, obj: std.ffi.Ptr<()>, fid: std.ffi.Ptr<()>) -> f32;
 }
 
 pub extern service AndroidSyms {
-    @c_symbol("bloody_android_thread_entry") fn thread_entry() -> std.ffi.CFn<fn(u64) -> u64>;
-    @c_symbol("bloody_android_cb_start") fn cb_start() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_resume") fn cb_resume() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_save_state") fn cb_save_state() -> std.ffi.CFn<fn(u64, u64) -> u64>;
-    @c_symbol("bloody_android_cb_pause") fn cb_pause() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_stop") fn cb_stop() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_destroy") fn cb_destroy() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_focus") fn cb_focus() -> std.ffi.CFn<fn(u64, i32) -> ()>;
-    @c_symbol("bloody_android_cb_win_created") fn cb_win_created() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_win_resized") fn cb_win_resized() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_win_redraw") fn cb_win_redraw() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_win_destroyed") fn cb_win_destroyed() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_input_created") fn cb_input_created() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_input_destroyed") fn cb_input_destroyed() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_content_rect") fn cb_content_rect() -> std.ffi.CFn<fn(u64, u64) -> ()>;
-    @c_symbol("bloody_android_cb_config") fn cb_config() -> std.ffi.CFn<fn(u64) -> ()>;
-    @c_symbol("bloody_android_cb_low_memory") fn cb_low_memory() -> std.ffi.CFn<fn(u64) -> ()>;
+    @c_symbol("bloody_android_thread_entry") fn thread_entry() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> std.ffi.Ptr<()>>;
+    @c_symbol("bloody_android_cb_start") fn cb_start() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_resume") fn cb_resume() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_save_state") fn cb_save_state() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.CSize) -> std.ffi.Ptr<()>>;
+    @c_symbol("bloody_android_cb_pause") fn cb_pause() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_stop") fn cb_stop() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_destroy") fn cb_destroy() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_focus") fn cb_focus() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, i32) -> ()>;
+    @c_symbol("bloody_android_cb_win_created") fn cb_win_created() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_win_resized") fn cb_win_resized() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_win_redraw") fn cb_win_redraw() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_win_destroyed") fn cb_win_destroyed() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_input_created") fn cb_input_created() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_input_destroyed") fn cb_input_destroyed() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, std.ffi.MutPtr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_content_rect") fn cb_content_rect() -> std.ffi.CFn<fn(std.ffi.Ptr<()>, Option<std.ffi.Ptr<()>>) -> ()>;
+    @c_symbol("bloody_android_cb_config") fn cb_config() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
+    @c_symbol("bloody_android_cb_low_memory") fn cb_low_memory() -> std.ffi.CFn<fn(std.ffi.Ptr<()>) -> ()>;
 }
 
 const OFF_TS: u64 = 512u64
@@ -293,13 +360,31 @@ fn hfset(host: u64, idx: u64, v: f64) needs { std.Unsafe } {
     p.write_at(idx, v)
 }
 
+fn p_at<T>(addr: u64) -> std.ffi.Ptr<T> needs { std.Unsafe } { std.ffi.Ptr.from_raw(addr) }
+fn m_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
+fn pv(v: u64) -> std.ffi.Ptr<()> needs { std.Unsafe } { std.ffi.Ptr.from_raw<()>(v) }
+fn mv(v: u64) -> std.ffi.MutPtr<()> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<()>(v) }
+fn pb(v: u64) -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(v) }
+fn opt_p(o: Option<std.ffi.Ptr<()>>) -> u64 {
+    match o {
+        .Some(p) => p.raw(),
+        .None => 0u64,
+    }
+}
+fn jargs(v: u64) -> Option<std.ffi.Ptr<()>> needs { std.Unsafe } {
+    if v == 0u64 { Option.None } else { Option.Some(pv(v)) }
+}
+fn amalloc(n: u64) -> std.ffi.MutPtr<u8> needs { AndSys } {
+    AndSys.malloc(std.ffi.CSize.from_u64(n))
+}
+
 fn clock_ns(host: u64) -> u64 needs { AndSys, std.Unsafe } {
     if host == 0u64 { return 0u64 }
-    let ts = host + OFF_TS
+    let ts = m_at<Timespec>(host + OFF_TS)
     if AndSys.clock_gettime(1i32, ts) != 0i32 { return 0u64 }
-    let p: std.ffi.MutPtr<i64> = std.ffi.MutPtr.from_raw(ts)
-    let sec = p.read_at(0u64)
-    let nsec = p.read_at(1u64)
+    let t = ts.read()
+    let sec = t.tv_sec.raw().to_i64()
+    let nsec = t.tv_nsec.raw().to_i64()
     (sec * 1_000_000_000i64 + nsec).to_u64()
 }
 
@@ -309,9 +394,7 @@ fn hex_digit(v: u64) -> u8 {
 }
 
 fn env_host() -> u64 needs { AndSys, std.Unsafe } {
-    let ptr = AndSys.getenv(std.ffi.cstr_static("BLOODY_ANDROID_HOST"))
-    if ptr == 0u64 { return 0u64 }
-    let mp: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(ptr)
+    let .Some(mp) = AndSys.getenv(std.ffi.cstr_static("BLOODY_ANDROID_HOST")) else { return 0u64 }
     let v = 0u64
     let i = 0u64
     while i < 16u64 {
@@ -331,25 +414,24 @@ fn env_host() -> u64 needs { AndSys, std.Unsafe } {
     v
 }
 
-fn cb_host(activity: u64) -> u64 needs { std.Unsafe } {
-    if activity == 0u64 { return 0u64 }
-    let ap: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(activity)
-    ap.read_at(7u64)
+fn cb_host(activity: std.ffi.Ptr<()>) -> u64 needs { std.Unsafe } {
+    if activity.is_null() { return 0u64 }
+    let ap: std.ffi.Ptr<ANativeActivity> = std.ffi.Ptr.from_raw(activity.raw())
+    ap.read().instance.raw()
 }
 
 fn jni_tab_ok(t: u64) -> bool needs { std.Unsafe, RawJni} {
     if t == 0u64 { return false }
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(t)
-    if p.read_at(0u64) != 0u64 || p.read_at(1u64) != 0u64 || p.read_at(2u64) != 0u64 || p.read_at(3u64) != 0u64 { return false }
-    p.read_at(4u64) != 0u64
+    let p: std.ffi.Ptr<PtrCell> = std.ffi.Ptr.from_raw(t)
+    if p.read_at(0u64).raw.is_null() || p.read_at(1u64).raw.is_null() || p.read_at(2u64).raw.is_null() || p.read_at(3u64).raw.is_null() { return false }
+    !p.read_at(4u64).raw.is_null()
 }
 
 fn jni_tab(env: u64) -> u64 needs { std.Unsafe, RawJni} {
     if env == 0u64 { return 0u64 }
     let mask = 0x00FFFFFFFFFFFFFFu64
     let base = env & mask
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(base)
-    let t = p.read_at(0u64) & mask
+    let t = p_at<PtrCell>(base).read().raw.raw() & mask
     if jni_tab_ok(t) { return t }
     if jni_tab_ok(base) { return base }
     0u64
@@ -357,17 +439,17 @@ fn jni_tab(env: u64) -> u64 needs { std.Unsafe, RawJni} {
 
 fn jni_fn(tab: u64, idx: u64) -> u64 needs { std.Unsafe, RawJni} {
     if tab == 0u64 { return 0u64 }
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(tab)
-    p.read_at(idx)
+    let p: std.ffi.Ptr<PtrCell> = std.ffi.Ptr.from_raw(tab)
+    p.read_at(idx).raw.raw()
 }
 
 fn jni_pending(env: u64, tab: u64) -> bool needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 228u64)
     if fp == 0u64 { return true }
-    let r = RawJni.u1(fp, env)
-    if (r & 1u64) != 0u64 {
+    let r = RawJni.exception_check(fp, mv(env))
+    if (r & 1u8) != 0u8 {
         let clr = jni_fn(tab, 17u64)
-        if clr != 0u64 { RawJni.v1(clr, env) }
+        if clr != 0u64 { RawJni.exception_clear(clr, mv(env)) }
         return true
     }
     false
@@ -376,13 +458,13 @@ fn jni_pending(env: u64, tab: u64) -> bool needs { std.Unsafe, RawJni} {
 fn jni_delete_local(env: u64, tab: u64, obj: u64) needs { std.Unsafe, RawJni} {
     if obj == 0u64 { return }
     let fp = jni_fn(tab, 23u64)
-    if fp != 0u64 { RawJni.v2(fp, env, obj) }
+    if fp != 0u64 { RawJni.delete_local_ref(fp, mv(env), pv(obj)) }
 }
 
 fn jni_delete_global(env: u64, tab: u64, obj: u64) needs { std.Unsafe, RawJni} {
     if obj == 0u64 { return }
     let fp = jni_fn(tab, 22u64)
-    if fp != 0u64 { RawJni.v2(fp, env, obj) }
+    if fp != 0u64 { RawJni.delete_global_ref(fp, mv(env), pv(obj)) }
 }
 
 fn jni_take_global(env: u64, tab: u64, obj: u64) -> u64 needs { std.Unsafe, RawJni} {
@@ -396,7 +478,7 @@ fn jni_take_global(env: u64, tab: u64, obj: u64) -> u64 needs { std.Unsafe, RawJ
         jni_delete_local(env, tab, obj)
         return 0u64
     }
-    let g = RawJni.u2(fp, env, obj)
+    let g = opt_p(RawJni.new_global_ref(fp, mv(env), pv(obj)))
     jni_delete_local(env, tab, obj)
     if jni_pending(env, tab) || g == 0u64 {
         if g != 0u64 { jni_delete_global(env, tab, g) }
@@ -408,14 +490,14 @@ fn jni_take_global(env: u64, tab: u64, obj: u64) -> u64 needs { std.Unsafe, RawJ
 fn jni_find_global(env: u64, tab: u64, name: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 6u64)
     if fp == 0u64 { return 0u64 }
-    let cls = RawJni.u2(fp, env, std.ffi.CStr.as_ptr(name))
+    let cls = opt_p(RawJni.find_class(fp, mv(env), name))
     jni_take_global(env, tab, cls)
 }
 
 fn jni_find_local(env: u64, tab: u64, name: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 6u64)
     if fp == 0u64 { return 0u64 }
-    let cls = RawJni.u2(fp, env, std.ffi.CStr.as_ptr(name))
+    let cls = opt_p(RawJni.find_class(fp, mv(env), name))
     if jni_pending(env, tab) || cls == 0u64 {
         jni_delete_local(env, tab, cls)
         return 0u64
@@ -426,7 +508,7 @@ fn jni_find_local(env: u64, tab: u64, name: std.ffi.CStr) -> u64 needs { std.Uns
 fn jni_mid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 33u64)
     if fp == 0u64 || cls == 0u64 { return 0u64 }
-    let m = RawJni.u4(fp, env, cls, std.ffi.CStr.as_ptr(name), std.ffi.CStr.as_ptr(sig))
+    let m = opt_p(RawJni.get_method_id(fp, mv(env), pv(cls), name, sig))
     if jni_pending(env, tab) { return 0u64 }
     m
 }
@@ -434,7 +516,7 @@ fn jni_mid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CSt
 fn jni_smid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 113u64)
     if fp == 0u64 || cls == 0u64 { return 0u64 }
-    let m = RawJni.u4(fp, env, cls, std.ffi.CStr.as_ptr(name), std.ffi.CStr.as_ptr(sig))
+    let m = opt_p(RawJni.get_static_method_id(fp, mv(env), pv(cls), name, sig))
     if jni_pending(env, tab) { return 0u64 }
     m
 }
@@ -442,7 +524,7 @@ fn jni_smid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CS
 fn jni_fid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 94u64)
     if fp == 0u64 || cls == 0u64 { return 0u64 }
-    let m = RawJni.u4(fp, env, cls, std.ffi.CStr.as_ptr(name), std.ffi.CStr.as_ptr(sig))
+    let m = opt_p(RawJni.get_field_id(fp, mv(env), pv(cls), name, sig))
     if jni_pending(env, tab) { return 0u64 }
     m
 }
@@ -450,7 +532,7 @@ fn jni_fid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CSt
 fn jni_sfid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CStr) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 144u64)
     if fp == 0u64 || cls == 0u64 { return 0u64 }
-    let m = RawJni.u4(fp, env, cls, std.ffi.CStr.as_ptr(name), std.ffi.CStr.as_ptr(sig))
+    let m = opt_p(RawJni.get_static_field_id(fp, mv(env), pv(cls), name, sig))
     if jni_pending(env, tab) { return 0u64 }
     m
 }
@@ -458,7 +540,7 @@ fn jni_sfid_in(env: u64, tab: u64, cls: u64, name: std.ffi.CStr, sig: std.ffi.CS
 fn jni_static_obj(env: u64, tab: u64, cls: u64, fid: u64) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 145u64)
     if fp == 0u64 || cls == 0u64 || fid == 0u64 { return 0u64 }
-    let obj = RawJni.u3(fp, env, cls, fid)
+    let obj = opt_p(RawJni.get_static_object_field(fp, mv(env), pv(cls), pv(fid)))
     if jni_pending(env, tab) {
         jni_delete_local(env, tab, obj)
         return 0u64
@@ -521,7 +603,7 @@ fn jni_new_string(env: u64, tab: u64, st: u64, b: [u8]) -> u64 needs { std.Unsaf
     if n == 0u64 { return 0u64 }
     let fp = jni_fn(tab, 163u64)
     if fp == 0u64 { return 0u64 }
-    let s = RawJni.u3(fp, env, st + JS_UTF16, n)
+    let s = opt_p(RawJni.new_string(fp, mv(env), p_at<u16>(st + JS_UTF16), n.to_i32()))
     if jni_pending(env, tab) || s == 0u64 {
         jni_delete_local(env, tab, s)
         return 0u64
@@ -532,7 +614,7 @@ fn jni_new_string(env: u64, tab: u64, st: u64, b: [u8]) -> u64 needs { std.Unsaf
 fn jni_call_obj_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 36u64)
     if fp == 0u64 || obj == 0u64 || mid == 0u64 { return 0u64 }
-    let r = RawJni.u4(fp, env, obj, mid, args)
+    let r = opt_p(RawJni.call_object_method(fp, mv(env), pv(obj), pv(mid), jargs(args)))
     if jni_pending(env, tab) {
         jni_delete_local(env, tab, r)
         return 0u64
@@ -543,7 +625,7 @@ fn jni_call_obj_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> u64 n
 fn jni_call_int_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> i32 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 51u64)
     if fp == 0u64 || obj == 0u64 || mid == 0u64 { return 0i32 }
-    let r = RawJni.i4(fp, env, obj, mid, args)
+    let r = RawJni.call_int_method(fp, mv(env), pv(obj), pv(mid), jargs(args))
     if jni_pending(env, tab) { return 0i32 }
     r
 }
@@ -551,7 +633,7 @@ fn jni_call_int_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> i32 n
 fn jni_call_float_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> f32 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 57u64)
     if fp == 0u64 || obj == 0u64 || mid == 0u64 { return 0.0f32 }
-    let r = RawJni.f4(fp, env, obj, mid, args)
+    let r = RawJni.call_float_method(fp, mv(env), pv(obj), pv(mid), jargs(args))
     if jni_pending(env, tab) { return 0.0f32 }
     r
 }
@@ -559,14 +641,14 @@ fn jni_call_float_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> f32
 fn jni_call_void_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 63u64)
     if fp == 0u64 || obj == 0u64 || mid == 0u64 { return }
-    RawJni.v4(fp, env, obj, mid, args)
+    RawJni.call_void_method(fp, mv(env), pv(obj), pv(mid), jargs(args))
     let _ = jni_pending(env, tab)
 }
 
 fn jni_call_static_obj_args(env: u64, tab: u64, cls: u64, mid: u64, args: u64) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 116u64)
     if fp == 0u64 || cls == 0u64 || mid == 0u64 { return 0u64 }
-    let r = RawJni.u4(fp, env, cls, mid, args)
+    let r = opt_p(RawJni.call_static_object_method(fp, mv(env), pv(cls), pv(mid), jargs(args)))
     if jni_pending(env, tab) {
         jni_delete_local(env, tab, r)
         return 0u64
@@ -577,7 +659,7 @@ fn jni_call_static_obj_args(env: u64, tab: u64, cls: u64, mid: u64, args: u64) -
 fn jni_new_object(env: u64, tab: u64, cls: u64, mid: u64, args: u64) -> u64 needs { std.Unsafe, RawJni} {
     let fp = jni_fn(tab, 30u64)
     if fp == 0u64 || cls == 0u64 || mid == 0u64 { return 0u64 }
-    let r = RawJni.u4(fp, env, cls, mid, args)
+    let r = opt_p(RawJni.new_object(fp, mv(env), pv(cls), pv(mid), jargs(args)))
     if jni_pending(env, tab) {
         jni_delete_local(env, tab, r)
         return 0u64
@@ -604,7 +686,7 @@ fn jni_apply_paint(st: u64, env: u64, tab: u64, size_px: f32, face: u64) -> bool
 fn jni_float_field(env: u64, tab: u64, obj: u64, fid: u64) -> f32 needs { std.Unsafe, RawJni } {
     let fp = jni_fn(tab, 102u64)
     if fp == 0u64 || obj == 0u64 || fid == 0u64 { return 0.0f32 }
-    let r = RawJni.f3(fp, env, obj, fid)
+    let r = RawJni.get_float_field(fp, mv(env), pv(obj), pv(fid))
     if jni_pending(env, tab) { return 0.0f32 }
     r
 }
@@ -612,7 +694,7 @@ fn jni_float_field(env: u64, tab: u64, obj: u64, fid: u64) -> f32 needs { std.Un
 fn jni_int_field(env: u64, tab: u64, obj: u64, fid: u64) -> i32 needs { std.Unsafe, RawJni } {
     let fp = jni_fn(tab, 100u64)
     if fp == 0u64 || obj == 0u64 || fid == 0u64 { return 0i32 }
-    let r = RawJni.i3(fp, env, obj, fid)
+    let r = RawJni.get_int_field(fp, mv(env), pv(obj), pv(fid))
     if jni_pending(env, tab) { return 0i32 }
     r
 }
@@ -719,7 +801,7 @@ fn jni_rasterize_app(host: u64, text: [u8], size_pt: f32, face: u64, scale: f32)
         jni_delete_local(env, tab, jstr)
         return zero
     }
-    let alpha_ptr = AndSys.malloc(total_px)
+    let alpha_ptr = amalloc(total_px)
     if alpha_ptr.raw() == 0u64 {
         jni_delete_local(env, tab, jstr)
         return zero
@@ -751,7 +833,7 @@ fn jni_rasterize_app(host: u64, text: [u8], size_pt: f32, face: u64, scale: f32)
     jarg_u64(st, 3u64, paint)
     jni_call_void_args(env, tab, canvas, hget(st, J_M_CANVAS_DRAW_TEXT), st + JS_ARG)
     let fp_arr = jni_fn(tab, 179u64)
-    let arr = RawJni.u2(fp_arr, env, total_px)
+    let arr = opt_p(RawJni.new_int_array(fp_arr, mv(env), total_px.to_i32()))
     if arr == 0u64 || jni_pending(env, tab) {
         jni_delete_local(env, tab, arr)
         jni_delete_local(env, tab, canvas)
@@ -775,7 +857,7 @@ fn jni_rasterize_app(host: u64, text: [u8], size_pt: f32, face: u64, scale: f32)
     while off < total_px {
         let rem = total_px - off
         let n = if rem > 1024u64 { 1024u64 } else { rem }
-        let _ = RawJni.u5(fp_region, env, arr, off, n, st + JS_PIXBUF)
+        RawJni.get_int_array_region(fp_region, mv(env), pv(arr), off.to_i32(), n.to_i32(), m_at<i32>(st + JS_PIXBUF))
         if jni_pending(env, tab) { break }
         let k = 0u64
         while k < n {
@@ -806,7 +888,7 @@ fn jni_rasterize_app(host: u64, text: [u8], size_pt: f32, face: u64, scale: f32)
 fn jni_call_bool_args(env: u64, tab: u64, obj: u64, mid: u64, args: u64) -> bool needs { std.Unsafe, RawJni } {
     let fp = jni_fn(tab, 39u64)
     if fp == 0u64 || obj == 0u64 || mid == 0u64 { return false }
-    let r = RawJni.b4(fp, env, obj, mid, args)
+    let r = RawJni.call_boolean_method(fp, mv(env), pv(obj), pv(mid), jargs(args))
     if jni_pending(env, tab) { return false }
     (r & 1u8) != 0u8
 }
@@ -918,7 +1000,7 @@ fn jni_ime_setup(host: u64, env: u64, tab: u64, clazz: u64) needs { AndSys, std.
     hset(st, J_M_IMM_HIDE, m_hide)
     hset(st, J_M_GET_WINDOW_TOKEN, m_token)
     hset(st, J_M_EDIT_REQUEST_FOCUS, m_request)
-    let act_g = RawJni.u2(jni_fn(tab, 21u64), env, clazz)
+    let act_g = opt_p(RawJni.new_global_ref(jni_fn(tab, 21u64), mv(env), pv(clazz)))
     if act_g != 0u64 { hset(st, J_ACT_GLOBAL, act_g) }
 }
 
@@ -928,7 +1010,7 @@ fn jni_init_state(host: u64, env: u64, clazz: u64) needs { AndSys, std.Unsafe, R
     if env == 0u64 || clazz == 0u64 { return }
     let tab = jni_tab(env)
     if tab == 0u64 { alog(std.ffi.cstr_static("jni: no env table")); return }
-    let mem = AndSys.malloc(JS_SIZE)
+    let mem = amalloc(JS_SIZE)
     if mem.raw() == 0u64 { return }
     let st = mem.raw()
     let z = 0u64
@@ -1110,13 +1192,14 @@ fn jni_init_state(host: u64, env: u64, clazz: u64) needs { AndSys, std.Unsafe, R
     alog(std.ffi.cstr_static("jni text ready"))
 }
 
-fn jni_query_insets(host: u64, activity: u64) needs { std.Unsafe, RawJni, AndSys } {
-    if host == 0u64 || activity == 0u64 { return }
+fn jni_query_insets(host: u64, activity: std.ffi.Ptr<()>) needs { std.Unsafe, RawJni, AndSys } {
+    if host == 0u64 || activity.is_null() { return }
     let st = hget(host, S_JNI)
     if st == 0u64 { return }
-    let ap: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(activity)
-    let env = ap.read_at(2u64)
-    let clazz = ap.read_at(3u64)
+    let ap = p_at<ANativeActivity>(activity.raw())
+    let act = ap.read()
+    let env = act.env.raw()
+    let clazz = act.clazz.raw()
     if env == 0u64 || clazz == 0u64 { return }
     let tab = jni_tab(env)
     if tab == 0u64 { return }
@@ -1222,7 +1305,7 @@ fn ime_sync_mirror(host: u64, env: u64, tab: u64, st: u64) needs { AndSys, std.U
     if edit == 0u64 || m_text == 0u64 || m_tostr == 0u64 { return }
     let mem = hget(host, S_IME_MEM)
     if mem == 0u64 {
-        let p = AndSys.malloc(16384u64)
+        let p = amalloc(16384u64)
         if p.raw() == 0u64 { return }
         mem = p.raw()
         hset(host, S_IME_MEM, mem)
@@ -1235,14 +1318,14 @@ fn ime_sync_mirror(host: u64, env: u64, tab: u64, st: u64) needs { AndSys, std.U
     jni_delete_local(env, tab, seq)
     if jstr == 0u64 { return }
     let fp_len = jni_fn(tab, 164u64)
-    let n = RawJni.i2(fp_len, env, jstr)
+    let n = RawJni.get_string_length(fp_len, mv(env), pv(jstr))
     if jni_pending(env, tab) || n <= 0i32 || n > 4000i32 {
         jni_delete_local(env, tab, jstr)
         return
     }
     let nu = n.to_u32().to_u64()
     let fp_region = jni_fn(tab, 220u64)
-    RawJni.v5(fp_region, env, jstr, 0u64, nu, st + JS_UTF16)
+    RawJni.get_string_region(fp_region, mv(env), pv(jstr), 0i32, n, m_at<u16>(st + JS_UTF16))
     let bad = jni_pending(env, tab)
     jni_delete_local(env, tab, jstr)
     if bad { return }
@@ -1308,21 +1391,21 @@ fn ime_poll(host: u64) needs { AndSys, std.Unsafe, RawJni } {
     jni_delete_local(env, tab, seq)
     if jstr == 0u64 { return }
     let fp_len = jni_fn(tab, 164u64)
-    let n = RawJni.i2(fp_len, env, jstr)
+    let n = RawJni.get_string_length(fp_len, mv(env), pv(jstr))
     if jni_pending(env, tab) || n <= 0i32 || n > 4000i32 {
         jni_delete_local(env, tab, jstr)
         return
     }
     let nu = n.to_u32().to_u64()
     let fp_region = jni_fn(tab, 220u64)
-    RawJni.v5(fp_region, env, jstr, 0u64, nu, st + JS_UTF16)
+    RawJni.get_string_region(fp_region, mv(env), pv(jstr), 0i32, n, m_at<u16>(st + JS_UTF16))
     let bad = jni_pending(env, tab)
     jni_delete_local(env, tab, jstr)
     if bad { return }
 
     let mem = hget(host, S_IME_MEM)
     if mem == 0u64 {
-        let p = AndSys.malloc(16384u64)
+        let p = amalloc(16384u64)
         if p.raw() == 0u64 { return }
         mem = p.raw()
         hset(host, S_IME_MEM, mem)
@@ -1442,20 +1525,19 @@ fn jni_attach_app(host: u64) -> (u64, u64) needs { AndSys, std.Unsafe, RawJni} {
     let vm = hget(host, S_VM)
     if vm == 0u64 { return (0u64, 0u64) }
     let mask = 0x00FFFFFFFFFFFFFFu64
-    let vp: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(vm & mask)
-    let vtab = vp.read_at(0u64) & mask
+    let vm_ptr = p_at<PtrCell>(vm & mask)
+    let vtab = vm_ptr.read().raw.raw() & mask
     if vtab == 0u64 { return (0u64, 0u64) }
     let out = host + OFF_JTMP
     let fp_get = jni_fn(vtab, 6u64)
     let fp_att = jni_fn(vtab, 4u64)
     if fp_get == 0u64 || fp_att == 0u64 { return (0u64, 0u64) }
-    let rc = RawJni.vm_env(fp_get, vm, out, 0x00010006i32)
+    let rc = RawJni.vm_env(fp_get, pv(vm), mv(out), 0x00010006i32)
     if rc != 0i32 {
-        let ar = RawJni.vm_attach(fp_att, vm, out, 0u64)
+        let ar = RawJni.vm_attach(fp_att, pv(vm), mv(out), Option<std.ffi.Ptr<()>>.None)
         if ar != 0i32 { return (0u64, 0u64) }
     }
-    let op: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(out)
-    let env = op.read_at(0u64)
+    let env = p_at<PtrCell>(out).read().raw.raw()
     if env == 0u64 { return (0u64, 0u64) }
     let tab = jni_tab(env)
     if tab == 0u64 { return (0u64, 0u64) }
@@ -1479,29 +1561,29 @@ fn push_event(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { AndSys, s
 }
 
 @c_fn("bloody_android_atexit")
-pub fn atexit_stub(cb: u64) -> i32 { let _ = cb; 0i32 }
+pub fn atexit_stub(cb: std.ffi.Ptr<()>) -> i32 { let _ = cb; 0i32 }
 
 @c_fn("bloody_android_thread_entry")
-pub fn thread_entry(arg: u64) -> u64 {
+pub fn thread_entry(arg: std.ffi.Ptr<()>) -> std.ffi.Ptr<()> {
     let _ = arg
     provide { AndSys } { alog(std.ffi.cstr_static("app thread start")) }
     let rc = main()
     let _ = rc
     provide { AndSys } { alog(std.ffi.cstr_static("app thread exit")) }
-    0u64
+    std.ffi.Ptr.null<()>()
 }
 
 @c_fn("bloody_android_cb_start")
-pub fn cb_start(activity: u64) { let _ = activity }
+pub fn cb_start(activity: std.ffi.Ptr<()>) { let _ = activity }
 
 @c_fn("bloody_android_cb_resume")
-pub fn cb_resume(activity: u64) {
+pub fn cb_resume(activity: std.ffi.Ptr<()>) {
     provide { std.Unsafe } {
     provide { RawJni, AndSys, AndNative } {
         let host = cb_host(activity)
         if host != 0u64 {
             jni_query_insets(host, activity)
-            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(activity, 1i32) }
+            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(mv(activity.raw()), 1i32) }
             hset(host, S_REDRAW, 1u64)
         }
     }
@@ -1509,19 +1591,19 @@ pub fn cb_resume(activity: u64) {
 }
 
 @c_fn("bloody_android_cb_save_state")
-pub fn cb_save_state(activity: u64, out_len: u64) -> u64 {
+pub fn cb_save_state(activity: std.ffi.Ptr<()>, out_len: std.ffi.CSize) -> std.ffi.Ptr<()> {
     let _ = (activity, out_len)
-    0u64
+    std.ffi.Ptr.null<()>()
 }
 
 @c_fn("bloody_android_cb_pause")
-pub fn cb_pause(activity: u64) { let _ = activity }
+pub fn cb_pause(activity: std.ffi.Ptr<()>) { let _ = activity }
 
 @c_fn("bloody_android_cb_stop")
-pub fn cb_stop(activity: u64) { let _ = activity }
+pub fn cb_stop(activity: std.ffi.Ptr<()>) { let _ = activity }
 
 @c_fn("bloody_android_cb_destroy")
-pub fn cb_destroy(activity: u64) {
+pub fn cb_destroy(activity: std.ffi.Ptr<()>) {
     provide { std.Unsafe, AndSys } {
         let host = cb_host(activity)
         if host != 0u64 { hset(host, S_CLOSED, 1u64) }
@@ -1530,14 +1612,14 @@ pub fn cb_destroy(activity: u64) {
 }
 
 @c_fn("bloody_android_cb_focus")
-pub fn cb_focus(activity: u64, focused: i32) {
+pub fn cb_focus(activity: std.ffi.Ptr<()>, focused: i32) {
     let _ = focused
     provide { std.Unsafe } {
     provide { RawJni, AndSys, AndNative } {
         let host = cb_host(activity)
         if host != 0u64 {
             jni_query_insets(host, activity)
-            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(activity, 1i32) }
+            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(mv(activity.raw()), 1i32) }
             hset(host, S_REDRAW, 1u64)
         }
     }
@@ -1545,16 +1627,16 @@ pub fn cb_focus(activity: u64, focused: i32) {
 }
 
 @c_fn("bloody_android_cb_win_created")
-pub fn cb_win_created(activity: u64, window: u64) {
+pub fn cb_win_created(activity: std.ffi.Ptr<()>, window: std.ffi.MutPtr<()>) {
     provide { std.Unsafe } {
     provide { AndSys, AndNative, RawJni } {
         let host = cb_host(activity)
         let _ = AndNative.window_set_geometry(window, 0i32, 0i32, 1i32)
         if host != 0u64 {
-            hset(host, S_WINDOW, window)
+            hset(host, S_WINDOW, window.raw())
             hset(host, S_VISIBLE, 1u64)
             jni_query_insets(host, activity)
-            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(activity, 1i32) }
+            if hget(host, S_IME_ACTIVE) == 0u64 { AndNative.hide_soft_input(mv(activity.raw()), 1i32) }
             hset(host, S_REDRAW, 1u64)
         }
         alog(std.ffi.cstr_static("native window created"))
@@ -1563,7 +1645,7 @@ pub fn cb_win_created(activity: u64, window: u64) {
 }
 
 @c_fn("bloody_android_cb_win_resized")
-pub fn cb_win_resized(activity: u64, window: u64) {
+pub fn cb_win_resized(activity: std.ffi.Ptr<()>, window: std.ffi.MutPtr<()>) {
     let _ = window
     provide { std.Unsafe } {
     provide { RawJni, AndSys } {
@@ -1577,7 +1659,7 @@ pub fn cb_win_resized(activity: u64, window: u64) {
 }
 
 @c_fn("bloody_android_cb_win_redraw")
-pub fn cb_win_redraw(activity: u64, window: u64) {
+pub fn cb_win_redraw(activity: std.ffi.Ptr<()>, window: std.ffi.MutPtr<()>) {
     let _ = window
     provide { std.Unsafe } {
         let host = cb_host(activity)
@@ -1586,7 +1668,7 @@ pub fn cb_win_redraw(activity: u64, window: u64) {
 }
 
 @c_fn("bloody_android_cb_win_destroyed")
-pub fn cb_win_destroyed(activity: u64, window: u64) {
+pub fn cb_win_destroyed(activity: std.ffi.Ptr<()>, window: std.ffi.MutPtr<()>) {
     let _ = window
     provide { std.Unsafe } {
         let host = cb_host(activity)
@@ -1598,15 +1680,15 @@ pub fn cb_win_destroyed(activity: u64, window: u64) {
 }
 
 @c_fn("bloody_android_cb_input_created")
-pub fn cb_input_created(activity: u64, queue: u64) {
+pub fn cb_input_created(activity: std.ffi.Ptr<()>, queue: std.ffi.MutPtr<()>) {
     provide { std.Unsafe } {
         let host = cb_host(activity)
-        if host != 0u64 { hset(host, S_QUEUE, queue) }
+        if host != 0u64 { hset(host, S_QUEUE, queue.raw()) }
     }
 }
 
 @c_fn("bloody_android_cb_input_destroyed")
-pub fn cb_input_destroyed(activity: u64, queue: u64) {
+pub fn cb_input_destroyed(activity: std.ffi.Ptr<()>, queue: std.ffi.MutPtr<()>) {
     let _ = queue
     provide { std.Unsafe } {
         let host = cb_host(activity)
@@ -1615,22 +1697,25 @@ pub fn cb_input_destroyed(activity: u64, queue: u64) {
 }
 
 @c_fn("bloody_android_cb_content_rect")
-pub fn cb_content_rect(activity: u64, rect: u64) {
+pub fn cb_content_rect(activity: std.ffi.Ptr<()>, rect: Option<std.ffi.Ptr<()>>) {
     provide { std.Unsafe } {
     provide { RawJni, AndSys } {
         let host = cb_host(activity)
         if host != 0u64 {
-            if rect != 0u64 {
-                let rp: std.ffi.Ptr<i32> = std.ffi.Ptr.from_raw(rect)
-                let l = rp.read_at(0u64)
-                let t = rp.read_at(1u64)
-                let r = rp.read_at(2u64)
-                let b = rp.read_at(3u64)
-                hset(host, S_CRL, if l > 0i32 { l.to_u32().to_u64() } else { 0u64 })
-                hset(host, S_CRT, if t > 0i32 { t.to_u32().to_u64() } else { 0u64 })
-                hset(host, S_CRR, if r > 0i32 { r.to_u32().to_u64() } else { 0u64 })
-                hset(host, S_CRB, if b > 0i32 { b.to_u32().to_u64() } else { 0u64 })
-                hset(host, S_CR_OK, 1u64)
+            match rect {
+                .Some(r) => {
+                    let ar = p_at<ARect>(r.raw()).read()
+                    let l = ar.left
+                    let t = ar.top
+                    let rr = ar.right
+                    let b = ar.bottom
+                    hset(host, S_CRL, if l > 0i32 { l.to_u32().to_u64() } else { 0u64 })
+                    hset(host, S_CRT, if t > 0i32 { t.to_u32().to_u64() } else { 0u64 })
+                    hset(host, S_CRR, if rr > 0i32 { rr.to_u32().to_u64() } else { 0u64 })
+                    hset(host, S_CRB, if b > 0i32 { b.to_u32().to_u64() } else { 0u64 })
+                    hset(host, S_CR_OK, 1u64)
+                },
+                .None => (),
             }
             jni_query_insets(host, activity)
             hset(host, S_REDRAW, 1u64)
@@ -1640,7 +1725,7 @@ pub fn cb_content_rect(activity: u64, rect: u64) {
 }
 
 @c_fn("bloody_android_cb_config")
-pub fn cb_config(activity: u64) {
+pub fn cb_config(activity: std.ffi.Ptr<()>) {
     provide { std.Unsafe } {
     provide { RawJni, AndSys } {
         let host = cb_host(activity)
@@ -1650,14 +1735,16 @@ pub fn cb_config(activity: u64) {
 }
 
 @c_fn("bloody_android_cb_low_memory")
-pub fn cb_low_memory(activity: u64) { let _ = activity }
+pub fn cb_low_memory(activity: std.ffi.Ptr<()>) { let _ = activity }
 
 @c_fn("ANativeActivity_onCreate")
-pub fn activity_on_create(activity: u64, saved_state: u64, saved_size: u64) {
+pub fn activity_on_create(activity: std.ffi.MutPtr<()>, saved_state: Option<std.ffi.Ptr<()>>, saved_size: std.ffi.CSize) {
     let _ = (saved_state, saved_size)
     provide { std.Unsafe } {
     provide { AndSys, AndroidSyms, RawJni } {
-        let mem = AndSys.malloc(4096u64)
+        let act_ptr = m_at<ANativeActivity>(activity.raw())
+        let mut_act = act_ptr.read()
+        let mem = amalloc(4096u64)
         if mem.raw() == 0u64 {
             alog(std.ffi.cstr_static("malloc failed"))
             return
@@ -1668,17 +1755,17 @@ pub fn activity_on_create(activity: u64, saved_state: u64, saved_size: u64) {
             hset(host, i, 0u64)
             i += 1u64
         }
-        hset(host, S_ACTIVITY, activity)
+        hset(host, S_ACTIVITY, activity.raw())
         hset(host, S_VISIBLE, 1u64)
-        let events = AndSys.malloc(32u64 * 24u64)
+        let events = amalloc(32u64 * 24u64)
         if events.raw() != 0u64 { hset(host, S_EVENTS, events.raw()) }
-        let ap: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(activity)
-        let vm = ap.read_at(1u64)
-        let env = ap.read_at(2u64)
-        let clazz = ap.read_at(3u64)
+        let vm = mut_act.vm.raw()
+        let env = mut_act.env.raw()
+        let clazz = mut_act.clazz.raw()
         hset(host, S_VM, vm)
         jni_init_state(host, env, clazz)
-        ap.write_at(7u64, host)
+        mut_act.instance = mv(host)
+        act_ptr.write(mut_act)
         let ep: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(host + OFF_ENVSTR)
         let k = 0u64
         while k < 16u64 {
@@ -1687,33 +1774,32 @@ pub fn activity_on_create(activity: u64, saved_state: u64, saved_size: u64) {
             k += 1u64
         }
         ep.write_at(16u64, 0u8)
-        let _ = AndSys.setenv(std.ffi.cstr_static("BLOODY_ANDROID_HOST"), host + OFF_ENVSTR, 1i32)
-        let cb = ap.read_at(0u64)
-        if cb != 0u64 {
-            let cbp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(cb)
-            cbp.write_at(0u64, AndroidSyms.cb_start().raw())
-            cbp.write_at(1u64, AndroidSyms.cb_resume().raw())
-            cbp.write_at(2u64, AndroidSyms.cb_save_state().raw())
-            cbp.write_at(3u64, AndroidSyms.cb_pause().raw())
-            cbp.write_at(4u64, AndroidSyms.cb_stop().raw())
-            cbp.write_at(5u64, AndroidSyms.cb_destroy().raw())
-            cbp.write_at(6u64, AndroidSyms.cb_focus().raw())
-            cbp.write_at(7u64, AndroidSyms.cb_win_created().raw())
-            cbp.write_at(8u64, AndroidSyms.cb_win_resized().raw())
-            cbp.write_at(9u64, AndroidSyms.cb_win_redraw().raw())
-            cbp.write_at(10u64, AndroidSyms.cb_win_destroyed().raw())
-            cbp.write_at(11u64, AndroidSyms.cb_input_created().raw())
-            cbp.write_at(12u64, AndroidSyms.cb_input_destroyed().raw())
-            cbp.write_at(13u64, AndroidSyms.cb_content_rect().raw())
-            cbp.write_at(14u64, AndroidSyms.cb_config().raw())
-            cbp.write_at(15u64, AndroidSyms.cb_low_memory().raw())
+        let _ = AndSys.setenv(std.ffi.cstr_static("BLOODY_ANDROID_HOST"), p_at<u8>(host + OFF_ENVSTR), 1i32)
+        let cb = mut_act.callbacks
+        if !cb.is_null() {
+            cb.write(ANativeActivityCallbacks {
+                start: AndroidSyms.cb_start(),
+                resume: AndroidSyms.cb_resume(),
+                save_state: AndroidSyms.cb_save_state(),
+                pause: AndroidSyms.cb_pause(),
+                stop: AndroidSyms.cb_stop(),
+                destroy: AndroidSyms.cb_destroy(),
+                focus: AndroidSyms.cb_focus(),
+                win_created: AndroidSyms.cb_win_created(),
+                win_resized: AndroidSyms.cb_win_resized(),
+                win_redraw: AndroidSyms.cb_win_redraw(),
+                win_destroyed: AndroidSyms.cb_win_destroyed(),
+                input_created: AndroidSyms.cb_input_created(),
+                input_destroyed: AndroidSyms.cb_input_destroyed(),
+                content_rect: AndroidSyms.cb_content_rect(),
+                config: AndroidSyms.cb_config(),
+                low_memory: AndroidSyms.cb_low_memory(),
+            })
         }
-        let start = AndroidSyms.thread_entry().raw()
-        let pr = AndSys.pthread_create(host + OFF_TID, 0u64, start, host)
+        let pr = AndSys.pthread_create(mv(host + OFF_TID), Option<std.ffi.Ptr<()>>.None, AndroidSyms.thread_entry(), pv(host))
         if pr == 0i32 {
-            let tp: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(host + OFF_TID)
-            let tid = tp.read_at(0u64)
-            let _ = AndSys.pthread_detach(tid)
+            let tid = p_at<PtrCell>(host + OFF_TID).read().raw.raw()
+            let _ = AndSys.pthread_detach(std.ffi.CULong.from_u64(tid))
         }
         alog(std.ffi.cstr_static("ANativeActivity_onCreate"))
     }
@@ -2433,7 +2519,7 @@ fn ensure_buffer(host: u64, bw: u64, bh: u64) -> bool needs { AndSys, std.Unsafe
         AndSys.free(op)
         hset(host, S_BUF, 0u64)
     }
-    let mem = AndSys.malloc(bw * bh * 4u64)
+    let mem = amalloc(bw * bh * 4u64)
     if mem.raw() == 0u64 { hset(host, S_BW, 0u64); hset(host, S_BH, 0u64); return false }
     hset(host, S_BUF, mem.raw())
     hset(host, S_BW, bw)
@@ -2489,30 +2575,31 @@ fn blit_window(host: u64) needs { std.Unsafe, AndNative, AndSys } {
     let sw = hget(host, S_BW)
     let sh = hget(host, S_BH)
     if src == 0u64 || sw == 0u64 || sh == 0u64 { return }
-    let rc = AndNative.window_lock(win, host + OFF_WINBUF, 0u64)
+    let winp = mv(win)
+    let wb_ptr = m_at<ANativeWindow_Buffer>(host + OFF_WINBUF)
+    let rc = AndNative.window_lock(winp, wb_ptr, Option<std.ffi.MutPtr<()>>.None)
     if rc != 0i32 { return }
-    let wb: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(host + OFF_WINBUF)
-    let w0 = wb.read_at(0u64)
-    let w1 = wb.read_at(1u64)
-    let bits = wb.read_at(2u64)
-    let bw = (w0 & 0xFFFFFFFFu64)
-    let bh = (w0 >> 32u64)
-    let stride = (w1 & 0xFFFFFFFFu64)
-    if bits == 0u64 || bw == 0u64 || bh == 0u64 || stride < bw {
-        let _ = AndNative.window_unlock_post(win)
+    let wb = wb_ptr.read()
+    let bw = if wb.width > 0i32 { wb.width.to_u64() } else { 0u64 }
+    let bh = if wb.height > 0i32 { wb.height.to_u64() } else { 0u64 }
+    let stride = if wb.stride > 0i32 { wb.stride.to_u64() } else { 0u64 }
+    let bitsm = wb.bits
+    if bitsm.is_null() || bw == 0u64 || bh == 0u64 || stride < bw {
+        let _ = AndNative.window_unlock_post(winp)
         return
     }
+    let bits = bitsm.raw()
     if bw == sw && bh == sh {
         let srcp: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(src)
         if stride == bw {
             let dstm: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(bits)
-            let _ = AndSys.memcpy(dstm, srcp, bw * bh * 4u64)
+            let _ = AndSys.memcpy(dstm, srcp, std.ffi.CSize.from_u64(bw * bh * 4u64))
         } else {
             let y = 0u64
             while y < bh {
                 let dstm: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(bits + y * stride * 4u64)
                 let sp: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(src + y * sw * 4u64)
-                let _ = AndSys.memcpy(dstm, sp, bw * 4u64)
+                let _ = AndSys.memcpy(dstm, sp, std.ffi.CSize.from_u64(bw * 4u64))
                 y += 1u64
             }
         }
@@ -2532,7 +2619,7 @@ fn blit_window(host: u64) needs { std.Unsafe, AndNative, AndSys } {
             dy += 1u64
         }
     }
-    let _ = AndNative.window_unlock_post(win)
+    let _ = AndNative.window_unlock_post(winp)
 }
 
 fn touch_inside(host: u64, x_px: f32, y_px: f32) -> bool needs { std.Unsafe } {
@@ -2589,22 +2676,22 @@ fn android_key_char(kc: i32, meta: i32) -> u32 {
 fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys, RawJni } {
     let q = hget(host, S_QUEUE)
     if q == 0u64 { return }
+    let qp = mv(q)
     let guard = 0u64
-    while guard < 16u64 && AndNative.queue_has_events(q) > 0i32 {
-        let rc = AndNative.queue_get_event(q, host + OFF_OUTEV)
-        if rc < 0i32 { break }
-        let ep: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(host + OFF_OUTEV)
-        let ev = ep.read_at(0u64)
+    while guard < 16u64 && AndNative.queue_has_events(qp) > 0i32 {
+        AndNative.queue_get_event(qp, mv(host + OFF_OUTEV))
+        let ev = p_at<PtrCell>(host + OFF_OUTEV).read().raw.raw()
         if ev == 0u64 { break }
-        let pre = AndNative.queue_pre_dispatch(q, ev)
+        let evp = mv(ev)
+        let pre = AndNative.queue_pre_dispatch(qp, evp)
         if pre == 0i32 {
-            let ty = AndNative.ev_get_type(ev)
+            let ty = AndNative.ev_get_type(evp)
             if ty == 2i32 {
-                let act = AndNative.motion_get_action(ev)
+                let act = AndNative.motion_get_action(evp)
                 let masked = act & 0xFFi32
                 if masked == 0i32 || masked == 5i32 || masked == 1i32 || masked == 3i32 || masked == 6i32 || masked == 2i32 {
-                    let x = AndNative.motion_get_x(ev, 0u64)
-                    let y = AndNative.motion_get_y(ev, 0u64)
+                    let x = AndNative.motion_get_x(evp, std.ffi.CSize.from_u64(0u64))
+                    let y = AndNative.motion_get_y(evp, std.ffi.CSize.from_u64(0u64))
                     let down = masked == 0i32 || masked == 5i32
                     let up = masked == 1i32 || masked == 3i32 || masked == 6i32
                     if down {
@@ -2627,8 +2714,8 @@ fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys, RawJni } {
                     }
                 }
             } else if ty == 1i32 {
-                let act = AndNative.key_get_action(ev)
-                let kc = AndNative.key_get_keycode(ev)
+                let act = AndNative.key_get_action(evp)
+                let kc = AndNative.key_get_keycode(evp)
                 if act == 0i32 {
                     let named: i32 = if kc == 4i32 {
                         27i32
@@ -2652,7 +2739,7 @@ fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys, RawJni } {
                     if named != 0i32 {
                         push_event(host, 7u32, 0u32, named, kc)
                     } else {
-                        let meta = AndNative.key_get_meta(ev)
+                        let meta = AndNative.key_get_meta(evp)
                         let ch = android_key_char(kc, meta)
                         if ch >= 32u32 && ch < 0xF700u32 {
                             push_event(host, 8u32, 0u32, 0i32, ch.to_i32())
@@ -2661,7 +2748,7 @@ fn drain_input(host: u64) needs { std.Unsafe, AndNative, AndSys, RawJni } {
                 }
             }
         }
-        AndNative.queue_finish(q, ev, 1i32)
+        AndNative.queue_finish(qp, evp, 1i32)
         guard += 1u64
     }
 }
@@ -2757,8 +2844,8 @@ pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8],
             let lh = hget(host, S_LH)
             if lw == 0u64 || lh == 0u64 { return 0u64 }
             let win = hget(host, S_WINDOW)
-            let wpx = if win != 0u64 { AndNative.window_get_width(win) } else { 0i32 }
-            let hpx = if win != 0u64 { AndNative.window_get_height(win) } else { 0i32 }
+            let wpx = if win != 0u64 { AndNative.window_get_width(mv(win)) } else { 0i32 }
+            let hpx = if win != 0u64 { AndNative.window_get_height(mv(win)) } else { 0i32 }
             let bw = if wpx > 0i32 { wpx.to_u32().to_u64() } else { lw }
             let bh = if hpx > 0i32 { hpx.to_u32().to_u64() } else { lh }
             if !ensure_buffer(host, bw, bh) { return 0u64 }
@@ -2873,7 +2960,7 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
                 let op: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(old)
                 AndSys.free(op)
             }
-            let mem = AndSys.malloc(need)
+            let mem = amalloc(need)
             if mem.raw() == 0u64 { hset(host, sb, 0u64); hset(host, sb + 1u64, 0u64); return 0u64 }
             let i = 0u64
             while i < need {
