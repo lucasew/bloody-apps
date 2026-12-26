@@ -33,6 +33,122 @@ pub struct ImeCursor { pub b: [u8; 32] }
 @repr(C) @derive(Copy)
 pub struct GlassKnobs { pub b: [u8; 28] }
 
+// Xlib event records with their C layout. Xlib's `unsigned long` XID/Time fields are
+// pointer-width on Linux, so represent them as `Ptr<()>`: they narrow to 4 bytes inside a
+// `@repr(C)` record on 32-bit targets and stay 8 bytes on LP64.
+@repr(C) @derive(Copy)
+struct XKeyEvent {
+    pub ty: i32,
+    pub serial: std.ffi.Ptr<()>,
+    pub send_event: i32,
+    pub display: std.ffi.MutPtr<()>,
+    pub window: std.ffi.Ptr<()>,
+    pub root: std.ffi.Ptr<()>,
+    pub subwindow: std.ffi.Ptr<()>,
+    pub time: std.ffi.Ptr<()>,
+    pub x: i32,
+    pub y: i32,
+    pub x_root: i32,
+    pub y_root: i32,
+    pub state: u32,
+    pub keycode: u32,
+    pub same_screen: i32,
+}
+@repr(C) @derive(Copy)
+struct XButtonEvent {
+    pub ty: i32,
+    pub serial: std.ffi.Ptr<()>,
+    pub send_event: i32,
+    pub display: std.ffi.MutPtr<()>,
+    pub window: std.ffi.Ptr<()>,
+    pub root: std.ffi.Ptr<()>,
+    pub subwindow: std.ffi.Ptr<()>,
+    pub time: std.ffi.Ptr<()>,
+    pub x: i32,
+    pub y: i32,
+    pub x_root: i32,
+    pub y_root: i32,
+    pub state: u32,
+    pub button: u32,
+    pub same_screen: i32,
+}
+@repr(C) @derive(Copy)
+struct XMotionEvent {
+    pub ty: i32,
+    pub serial: std.ffi.Ptr<()>,
+    pub send_event: i32,
+    pub display: std.ffi.MutPtr<()>,
+    pub window: std.ffi.Ptr<()>,
+    pub root: std.ffi.Ptr<()>,
+    pub subwindow: std.ffi.Ptr<()>,
+    pub time: std.ffi.Ptr<()>,
+    pub x: i32,
+    pub y: i32,
+    pub x_root: i32,
+    pub y_root: i32,
+    pub state: u32,
+    pub is_hint: i8,
+    pub same_screen: i32,
+}
+@repr(C) @derive(Copy)
+struct XConfigureEvent {
+    pub ty: i32,
+    pub serial: std.ffi.Ptr<()>,
+    pub send_event: i32,
+    pub display: std.ffi.MutPtr<()>,
+    pub event_win: std.ffi.Ptr<()>,
+    pub window: std.ffi.Ptr<()>,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub border_width: i32,
+    pub above: std.ffi.Ptr<()>,
+    pub override_redirect: i32,
+}
+/// One pointer-width word for C out-parameters declared as `unsigned long *` (KeySym, Atom).
+@repr(C) @derive(Copy)
+struct XWordCell { pub bits: std.ffi.Ptr<()> }
+
+@derive(Copy)
+struct ImageSlot {
+    pub id: u64,
+    pub data: std.ffi.MutPtr<u8>,
+    pub surf: std.ffi.MutPtr<()>,
+    pub w: u32,
+    pub h: u32,
+}
+
+@derive(Copy)
+struct HostState {
+    pub display: std.ffi.MutPtr<()>,
+    pub visual: std.ffi.MutPtr<()>,
+    pub surf: std.ffi.MutPtr<()>,
+    pub cr: std.ffi.MutPtr<()>,
+    pub gc: std.ffi.MutPtr<()>,
+    pub win: std.ffi.CULong,
+    pub pixmap: std.ffi.CULong,
+    pub screen: i32,
+    pub depth: i32,
+    pub width: u32,
+    pub height: u32,
+    pub closed: bool,
+    pub visible: bool,
+    pub ev_len: u32,
+    pub fns: std.ffi.MutPtr<std.ffi.Ptr<()>>,
+    pub events: std.ffi.MutPtr<HostEvent>,
+    pub images: std.ffi.MutPtr<ImageSlot>,
+    pub scratch: std.ffi.MutPtr<u8>,
+    pub xevent: std.ffi.MutPtr<()>,
+    pub key_buf: std.ffi.MutPtr<u8>,
+    pub matrix: std.ffi.MutPtr<f64>,
+    pub text_ext: std.ffi.MutPtr<f64>,
+    pub font_ext: std.ffi.MutPtr<f64>,
+    pub lookup_ks: std.ffi.MutPtr<XWordCell>,
+    pub lookup_status: std.ffi.MutPtr<i32>,
+    pub proto_cell: std.ffi.MutPtr<XWordCell>,
+}
+
 pub extern service LinuxSys {
     fn dlopen(path: std.ffi.CStr, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
     fn dlopen_raw(path: std.ffi.Ptr<u8>, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
@@ -58,9 +174,9 @@ pub extern service XCall {
     @indirect fn pending(fp: u64, display: std.ffi.MutPtr<()>) -> i32;
     @indirect fn next_event(fp: u64, display: std.ffi.MutPtr<()>, ev: std.ffi.MutPtr<()>) -> i32;
     @indirect fn intern_atom(fp: u64, display: std.ffi.MutPtr<()>, name: std.ffi.CStr, only_if_exists: i32) -> std.ffi.CULong;
-    @indirect fn set_wm_protocols(fp: u64, display: std.ffi.MutPtr<()>, win: std.ffi.CULong, protocols: std.ffi.MutPtr<()>, count: i32) -> i32;
-    @indirect fn lookup_keysym(fp: u64, ev: std.ffi.MutPtr<()>, index: i32) -> std.ffi.CULong;
-    @indirect fn lookup_string(fp: u64, ev: std.ffi.MutPtr<()>, buf: std.ffi.MutPtr<u8>, nbytes: i32, keysym: std.ffi.MutPtr<()>, status: std.ffi.MutPtr<()>) -> i32;
+    @indirect fn set_wm_protocols(fp: u64, display: std.ffi.MutPtr<()>, win: std.ffi.CULong, protocols: std.ffi.MutPtr<XWordCell>, count: i32) -> i32;
+    @indirect fn lookup_keysym(fp: u64, ev: std.ffi.MutPtr<XKeyEvent>, index: i32) -> std.ffi.CULong;
+    @indirect fn lookup_string(fp: u64, ev: std.ffi.MutPtr<XKeyEvent>, buf: std.ffi.MutPtr<u8>, nbytes: i32, keysym: std.ffi.MutPtr<XWordCell>, status: std.ffi.MutPtr<i32>) -> i32;
     @indirect fn resize_window(fp: u64, display: std.ffi.MutPtr<()>, win: std.ffi.CULong, w: u32, h: u32) -> i32;
     @indirect fn default_depth(fp: u64, display: std.ffi.MutPtr<()>, screen: i32) -> i32;
     @indirect fn create_pixmap(fp: u64, display: std.ffi.MutPtr<()>, drawable: std.ffi.CULong, w: u32, h: u32, depth: u32) -> std.ffi.CULong;
@@ -96,14 +212,14 @@ pub extern service CairoCall {
     @indirect fn font_face(fp: u64, cr: std.ffi.MutPtr<()>, family: std.ffi.CStr, slant: i32, weight: i32);
     @indirect fn font_size(fp: u64, cr: std.ffi.MutPtr<()>, w: f64);
     @indirect fn show_text(fp: u64, cr: std.ffi.MutPtr<()>, text: std.ffi.Ptr<u8>);
-    @indirect fn text_extents(fp: u64, cr: std.ffi.MutPtr<()>, text: std.ffi.Ptr<u8>, extents: std.ffi.MutPtr<()>);
-    @indirect fn font_extents(fp: u64, cr: std.ffi.MutPtr<()>, extents: std.ffi.MutPtr<()>);
+    @indirect fn text_extents(fp: u64, cr: std.ffi.MutPtr<()>, text: std.ffi.Ptr<u8>, extents: std.ffi.MutPtr<f64>);
+    @indirect fn font_extents(fp: u64, cr: std.ffi.MutPtr<()>, extents: std.ffi.MutPtr<f64>);
     @indirect fn stop_rgba(fp: u64, pat: std.ffi.MutPtr<()>, off: f64, r: f64, g: f64, b: f64, a: f64);
     @indirect fn linear(fp: u64, x0: f64, y0: f64, x1: f64, y1: f64) -> std.ffi.MutPtr<()>;
     @indirect fn radial(fp: u64, x0: f64, y0: f64, r0: f64, x1: f64, y1: f64, r1: f64) -> std.ffi.MutPtr<()>;
     @indirect fn pattern_destroy(fp: u64, pat: std.ffi.MutPtr<()>);
     @indirect fn pattern_for_surface(fp: u64, surface: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<()>;
-    @indirect fn pattern_set_matrix(fp: u64, pat: std.ffi.MutPtr<()>, matrix: std.ffi.MutPtr<()>);
+    @indirect fn pattern_set_matrix(fp: u64, pat: std.ffi.MutPtr<()>, matrix: std.ffi.MutPtr<f64>);
     @indirect fn pattern_set_filter(fp: u64, pat: std.ffi.MutPtr<()>, filter: i32);
     @indirect fn pattern_set_extend(fp: u64, pat: std.ffi.MutPtr<()>, extend: i32);
     @indirect fn image_surface_create(fp: u64, data: std.ffi.MutPtr<u8>, format: i32, w: i32, h: i32, stride: i32) -> std.ffi.MutPtr<()>;
@@ -116,32 +232,11 @@ pub extern service CairoCall {
     @indirect fn mesh_color(fp: u64, pat: std.ffi.MutPtr<()>, corner: u32, r: f64, g: f64, b: f64, a: f64);
 }
 
-const OFF_EVENTS: u64 = 2048u64
-const OFF_SCRATCH: u64 = 4096u64
-const OFF_XEVENT: u64 = 8192u64
-const OFF_NUM: u64 = 8448u64
-const HOST_BYTES: u64 = 16384u64
 const EV_CAP: u64 = 64u64
-
-const S_DISPLAY: u64 = 0u64
-const S_SCREEN: u64 = 1u64
-const S_WIN: u64 = 2u64
-const S_VISUAL: u64 = 3u64
-const S_PIXMAP: u64 = 4u64
-const S_SURF: u64 = 5u64
-const S_CR: u64 = 6u64
-const S_W: u64 = 7u64
-const S_H: u64 = 8u64
-const S_CLOSED: u64 = 9u64
-const S_VISIBLE: u64 = 10u64
-const S_EVLEN: u64 = 11u64
-const S_WM_DELETE: u64 = 12u64
-const S_ATOM_PROTO: u64 = 13u64
-const S_GC: u64 = 14u64
-const S_DEPTH: u64 = 15u64
-const S_IMG_BASE: u64 = 180u64
+const FN_COUNT: u64 = 160u64
+const XEVENT_BYTES: u64 = 256u64
+const SCRATCH_BYTES: u64 = 4096u64
 const S_IMG_SLOTS: u64 = 4u64
-const S_IMG_STRIDE: u64 = 6u64
 
 const F_XOPEN: u64 = 64u64
 const F_XSCREEN: u64 = 65u64
@@ -214,80 +309,113 @@ const F_CMESHMOVE: u64 = 141u64
 const F_CMESHLINE: u64 = 142u64
 const F_CMESHCOLOR: u64 = 143u64
 
-fn rd_u64(addr: u64) -> u64 needs { std.Unsafe } {
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(addr)
-    p.read_at(0u64)
+fn st_read(host: u64) -> HostState needs { std.Unsafe } {
+    let p: std.ffi.Ptr<HostState> = std.ffi.Ptr.from_raw(host)
+    p.read()
 }
-fn wr_u64(addr: u64, v: u64) needs { std.Unsafe } {
-    let p: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(addr)
-    p.write_at(0u64, v)
+fn st_write(host: u64, v: HostState) needs { std.Unsafe } {
+    let p: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+    p.write(v)
 }
-fn rd_u32(addr: u64) -> u32 needs { std.Unsafe } {
-    let p: std.ffi.Ptr<u32> = std.ffi.Ptr.from_raw(addr)
-    p.read_at(0u64)
+fn mut_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
+fn fn_at(host: u64, slot: u64) -> u64 needs { std.Unsafe } { st_read(host).fns.read_at(slot).raw() }
+fn xcu(v: u64) -> std.ffi.CULong { std.ffi.CULong.from_u64(v) }
+fn xword_cell(v: u64) -> XWordCell needs { std.Unsafe } { XWordCell { bits: std.ffi.Ptr.from_raw<()>(v) } }
+fn ev_read<T: std.Copy>(ev: std.ffi.MutPtr<()>) -> T needs { std.Unsafe } {
+    let p: std.ffi.Ptr<T> = std.ffi.Ptr.from_raw(ev.raw())
+    p.read()
 }
-fn wr_u32(addr: u64, v: u32) needs { std.Unsafe } {
-    let p: std.ffi.MutPtr<u32> = std.ffi.MutPtr.from_raw(addr)
-    p.write_at(0u64, v)
+fn empty_image() -> ImageSlot {
+    ImageSlot { id: 0u64, data: std.ffi.MutPtr.null<u8>(), surf: std.ffi.MutPtr.null<()>(), w: 0u32, h: 0u32 }
 }
-fn rd_i32(addr: u64) -> i32 needs { std.Unsafe } { rd_u32(addr).to_i32() }
-fn rd_f64(addr: u64) -> f64 needs { std.Unsafe } {
-    let p: std.ffi.Ptr<u64> = std.ffi.Ptr.from_raw(addr)
-    std.f64.from_bits(p.read_at(0u64))
+fn empty_host() -> HostState {
+    HostState {
+        display: std.ffi.MutPtr.null<()>(),
+        visual: std.ffi.MutPtr.null<()>(),
+        surf: std.ffi.MutPtr.null<()>(),
+        cr: std.ffi.MutPtr.null<()>(),
+        gc: std.ffi.MutPtr.null<()>(),
+        win: xcu(0u64),
+        pixmap: xcu(0u64),
+        screen: 0i32,
+        depth: 0i32,
+        width: 0u32,
+        height: 0u32,
+        closed: false,
+        visible: false,
+        ev_len: 0u32,
+        fns: std.ffi.MutPtr.null<std.ffi.Ptr<()>>(),
+        events: std.ffi.MutPtr.null<HostEvent>(),
+        images: std.ffi.MutPtr.null<ImageSlot>(),
+        scratch: std.ffi.MutPtr.null<u8>(),
+        xevent: std.ffi.MutPtr.null<()>(),
+        key_buf: std.ffi.MutPtr.null<u8>(),
+        matrix: std.ffi.MutPtr.null<f64>(),
+        text_ext: std.ffi.MutPtr.null<f64>(),
+        font_ext: std.ffi.MutPtr.null<f64>(),
+        lookup_ks: std.ffi.MutPtr.null<XWordCell>(),
+        lookup_status: std.ffi.MutPtr.null<i32>(),
+        proto_cell: std.ffi.MutPtr.null<XWordCell>(),
+    }
 }
-fn wr_f64(addr: u64, v: f64) needs { std.Unsafe } {
-    let p: std.ffi.MutPtr<u64> = std.ffi.MutPtr.from_raw(addr)
-    p.write_at(0u64, std.f64.to_bits(v))
+fn alloc_typed<T>(n: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe, LinuxSys } {
+    let m = LinuxSys.malloc(n * std.mem.size_of<T>())
+    if m.is_null() { return std.ffi.MutPtr.null<T>() }
+    mut_at<T>(m.raw())
 }
-fn rd_u8(addr: u64) -> u8 needs { std.Unsafe } {
-    let p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(addr)
-    p.read_at(0u64)
+fn alloc_bytes(n: u64) -> std.ffi.MutPtr<u8> needs { LinuxSys } { LinuxSys.malloc(n) }
+fn free_typed<T>(p: std.ffi.MutPtr<T>) needs { std.Unsafe, LinuxSys } {
+    if !p.is_null() { let _ = LinuxSys.free(mut_at<u8>(p.raw())) }
 }
-fn wr_u8(addr: u64, v: u8) needs { std.Unsafe } {
-    let p: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(addr)
-    p.write_at(0u64, v)
+fn release_host_state(st: HostState) needs { std.Unsafe, LinuxSys } {
+    free_typed(st.fns)
+    free_typed(st.events)
+    free_typed(st.images)
+    free_typed(st.scratch)
+    free_typed(st.xevent)
+    free_typed(st.key_buf)
+    free_typed(st.matrix)
+    free_typed(st.text_ext)
+    free_typed(st.font_ext)
+    free_typed(st.lookup_ks)
+    free_typed(st.lookup_status)
+    free_typed(st.proto_cell)
 }
-fn g(host: u64, slot: u64) -> u64 needs { std.Unsafe } { rd_u64(host + slot * 8u64) }
-fn s(host: u64, slot: u64, v: u64) needs { std.Unsafe } { wr_u64(host + slot * 8u64, v) }
-fn zero(addr: u64, n: u64) needs { std.Unsafe } {
-    let i = 0u64
-    while i < n { wr_u8(addr + i, 0u8); i += 1u64 }
-}
-fn put_cstr(host: u64, bytes: [u8]) -> u64 needs { std.Unsafe } {
+fn put_cstr(host: u64, bytes: [u8]) -> std.ffi.MutPtr<u8> needs { std.Unsafe } {
+    let scratch = st_read(host).scratch
     let cap = 2048u64
     let n = if bytes.len < cap { bytes.len } else { cap }
     let i = 0u64
-    while i < n { wr_u8(host + OFF_SCRATCH + i, bytes[i]); i += 1u64 }
-    wr_u8(host + OFF_SCRATCH + n, 0u8)
-    host + OFF_SCRATCH
+    while i < n { scratch.write_at(i, bytes[i]); i += 1u64 }
+    scratch.write_at(n, 0u8)
+    scratch
 }
-fn put_str_cstr(host: u64, text: str, extra: str) -> u64 needs { std.Unsafe } {
+fn put_str_cstr(host: u64, text: str, extra: str) -> std.ffi.MutPtr<u8> needs { std.Unsafe } {
+    let scratch = st_read(host).scratch
     let n = 0u64
     let bn = if text.len < 1800u64 { text.len } else { 1800u64 }
-    while n < bn { wr_u8(host + OFF_SCRATCH + n, text.byte(n)); n += 1u64 }
+    while n < bn { scratch.write_at(n, text.byte(n)); n += 1u64 }
     if extra.len > 0u64 {
-        wr_uslash(host + OFF_SCRATCH + n)
+        scratch.write_at(n, 47u8)
         n += 1u64
         let en = if extra.len < 200u64 { extra.len } else { 200u64 }
         let j = 0u64
-        while j < en { wr_u8(host + OFF_SCRATCH + n + j, extra.byte(j)); j += 1u64 }
+        while j < en { scratch.write_at(n + j, extra.byte(j)); j += 1u64 }
         n += en
     }
-    wr_u8(host + OFF_SCRATCH + n, 0u8)
-    host + OFF_SCRATCH
+    scratch.write_at(n, 0u8)
+    scratch
 }
-fn wr_uslash(addr: u64) needs { std.Unsafe } { wr_u8(addr, 47u8) }
-fn ptr_at<T>(addr: u64) -> std.ffi.Ptr<T> needs { std.Unsafe } { std.ffi.Ptr.from_raw(addr) }
-fn mut_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
 
 fn load_fn(host: u64, lib: std.ffi.Ptr<()>, slot: u64, name: std.ffi.CStr) -> bool needs { std.Unsafe, LinuxSys } {
+    let fns = st_read(host).fns
     match LinuxSys.dlsym(lib, name) {
         .Some(f) => {
-            s(host, slot, f.raw())
+            fns.write_at(slot, f)
             true
         },
         .None => {
-            s(host, slot, 0u64)
+            fns.write_at(slot, std.ffi.Ptr.null<()>())
             false
         },
     }
@@ -295,20 +423,20 @@ fn load_fn(host: u64, lib: std.ffi.Ptr<()>, slot: u64, name: std.ffi.CStr) -> bo
 
 fn try_env_lib(host: u64, env_name: std.ffi.CStr, name: str) -> Option<std.ffi.Ptr<()>> needs { std.Unsafe, LinuxSys } {
     let .Some(p) = LinuxSys.getenv(env_name) else { return .None }
-    let base = p.raw()
+    let scratch = st_read(host).scratch
     let n = 0u64
     while n < 1800u64 {
-        let c = rd_u8(base + n)
+        let c = p.read_at(n)
         if c == 0u8 { break }
-        wr_u8(host + OFF_SCRATCH + n, c)
+        scratch.write_at(n, c)
         n += 1u64
     }
-    wr_u8(host + OFF_SCRATCH + n, 47u8)
+    scratch.write_at(n, 47u8)
     n += 1u64
     let i = 0u64
-    while i < name.len && i < 180u64 { wr_u8(host + OFF_SCRATCH + n + i, name.byte(i)); i += 1u64 }
-    wr_u8(host + OFF_SCRATCH + n + i, 0u8)
-    LinuxSys.dlopen_raw(ptr_at(host + OFF_SCRATCH), 258i32)
+    while i < name.len && i < 180u64 { scratch.write_at(n + i, name.byte(i)); i += 1u64 }
+    scratch.write_at(n + i, 0u8)
+    LinuxSys.dlopen_raw(std.ffi.Ptr.as_const(scratch), 258i32)
 }
 
 fn open_lib(host: u64, plain: std.ffi.CStr, name: str) -> Option<std.ffi.Ptr<()>> needs { std.Unsafe, LinuxSys } {
@@ -327,7 +455,7 @@ fn open_lib(host: u64, plain: std.ffi.CStr, name: str) -> Option<std.ffi.Ptr<()>
     let dirs: [str; 4] = ["/run/current-system/sw/share/nix-ld/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/lib/x86_64-linux-gnu"]
     for i in 0..4u64 {
         let ptr = put_str_cstr(host, dirs[i], name)
-        match LinuxSys.dlopen_raw(ptr_at(ptr), 258i32) {
+        match LinuxSys.dlopen_raw(std.ffi.Ptr.as_const(ptr), 258i32) {
             .Some(h) => return .Some(h),
             .None => (),
         }
@@ -439,109 +567,112 @@ fn named_key(ks: u64) -> i32 {
 }
 
 fn push_ev(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { std.Unsafe } {
-    let n = g(host, S_EVLEN)
-    if n >= EV_CAP { return }
-    let p = host + OFF_EVENTS + n * 24u64
-    wr_u32(p + 0u64, kind)
-    wr_u32(p + 4u64, mods)
-    wr_u32(p + 8u64, a.to_u32())
-    wr_u32(p + 12u64, b.to_u32())
-    wr_u64(p + 16u64, std.perf.now_ns())
-    s(host, S_EVLEN, n + 1u64)
+    let st = st_read(host)
+    if st.ev_len.to_u64() >= EV_CAP { return }
+    let n = st.ev_len.to_u64()
+    st.events.write_at(n, HostEvent { kind, mods, a, b, t_ns: std.perf.now_ns() })
+    st.ev_len = st.ev_len + 1u32
+    st_write(host, st)
 }
 
 fn destroy_backing(host: u64) needs { std.Unsafe, XCall, CairoCall } {
-    let cr = g(host, S_CR)
-    if cr != 0u64 {
-        let _ = CairoCall.destroy(g(host, F_CDESTROY), mut_at(cr))
-        s(host, S_CR, 0u64)
+    let st = st_read(host)
+    if !st.cr.is_null() {
+        let _ = CairoCall.destroy(fn_at(host, F_CDESTROY), st.cr)
+        st.cr = std.ffi.MutPtr.null<()>()
     }
-    let surf = g(host, S_SURF)
-    if surf != 0u64 {
-        let _ = CairoCall.surface_destroy(g(host, F_CSDESTROY), mut_at(surf))
-        s(host, S_SURF, 0u64)
+    if !st.surf.is_null() {
+        let _ = CairoCall.surface_destroy(fn_at(host, F_CSDESTROY), st.surf)
+        st.surf = std.ffi.MutPtr.null<()>()
     }
-    let px = g(host, S_PIXMAP)
-    let disp = g(host, S_DISPLAY)
-    if px != 0u64 && disp != 0u64 {
-        let _ = XCall.free_pixmap(g(host, F_XFREEPIXMAP), mut_at(disp), std.ffi.CULong.from_u64(px))
-        s(host, S_PIXMAP, 0u64)
+    if st.pixmap.to_u64() != 0u64 && !st.display.is_null() {
+        let _ = XCall.free_pixmap(fn_at(host, F_XFREEPIXMAP), st.display, st.pixmap)
+        st.pixmap = xcu(0u64)
     }
+    st_write(host, st)
 }
 
 fn create_backing(host: u64, w: u64, h: u64) -> bool needs { std.Unsafe, XCall, CairoCall } {
-    let disp = g(host, S_DISPLAY)
-    let win = g(host, S_WIN)
-    let depth = g(host, S_DEPTH)
-    let px = XCall.create_pixmap(g(host, F_XPIXMAP), mut_at(disp), std.ffi.CULong.from_u64(win), w.to_u32(), h.to_u32(), depth.to_u32()).to_u64()
-    if px == 0u64 { return false }
-    s(host, S_PIXMAP, px)
-    let surf = CairoCall.surface_create(g(host, F_CXSURF), mut_at(disp), std.ffi.CULong.from_u64(px), mut_at(g(host, S_VISUAL)), w.to_i32(), h.to_i32()).raw()
-    if surf == 0u64 { return false }
-    s(host, S_SURF, surf)
-    let cr = CairoCall.create(g(host, F_CCREATE), mut_at(surf)).raw()
-    if cr == 0u64 { return false }
-    s(host, S_CR, cr)
-    s(host, S_W, w)
-    s(host, S_H, h)
+    let st = st_read(host)
+    let px = XCall.create_pixmap(fn_at(host, F_XPIXMAP), st.display, st.win, w.to_u32(), h.to_u32(), st.depth.to_u32())
+    if px.to_u64() == 0u64 { return false }
+    st.pixmap = px
+    st_write(host, st)
+    let st2 = st_read(host)
+    let surf = CairoCall.surface_create(fn_at(host, F_CXSURF), st2.display, px, st2.visual, w.to_i32(), h.to_i32())
+    if surf.is_null() { return false }
+    st2.surf = surf
+    st_write(host, st2)
+    let st3 = st_read(host)
+    let cr = CairoCall.create(fn_at(host, F_CCREATE), surf)
+    if cr.is_null() { return false }
+    st3.cr = cr
+    st3.width = w.to_u32()
+    st3.height = h.to_u32()
+    st_write(host, st3)
     true
 }
 
 fn process_x(host: u64) needs { std.Unsafe, XCall, CairoCall } {
-    let display = g(host, S_DISPLAY)
-    if display == 0u64 { return }
-    let ev = host + OFF_XEVENT
+    let display = st_read(host).display
+    if display.is_null() { return }
+    let xev = st_read(host).xevent
     let guard = 0u64
-    while guard < 128u64 && XCall.pending(g(host, F_XPENDING), mut_at(display)) != 0i32 {
-        let _ = XCall.next_event(g(host, F_XNEXT), mut_at(display), mut_at(ev))
-        let ty = rd_u32(ev)
-        if ty == 22u32 {
-            let nw = rd_i32(ev + 56u64)
-            let nh = rd_i32(ev + 60u64)
-            if nw > 1 && nh > 1 && (nw.to_u64() != g(host, S_W) || nh.to_u64() != g(host, S_H)) {
+    while guard < 128u64 && XCall.pending(fn_at(host, F_XPENDING), display) != 0i32 {
+        let _ = XCall.next_event(fn_at(host, F_XNEXT), display, xev)
+        let ty = ev_read<i32>(xev)
+        if ty == 22i32 {
+            let cfg = ev_read<XConfigureEvent>(xev)
+            let nw = cfg.width
+            let nh = cfg.height
+            let cur = st_read(host)
+            if nw > 1 && nh > 1 && (nw.to_u32() != cur.width || nh.to_u32() != cur.height) {
                 destroy_backing(host)
                 let _ = create_backing(host, nw.to_u64(), nh.to_u64())
                 push_ev(host, 2u32, 0u32, nw * 16, nh * 16)
             }
-        } else if ty == 12u32 {
-            let w = g(host, S_W).to_i32()
-            let h = g(host, S_H).to_i32()
+        } else if ty == 12i32 {
+            let cur = st_read(host)
+            let w = cur.width.to_i32()
+            let h = cur.height.to_i32()
             push_ev(host, 2u32, 0u32, w * 16, h * 16)
-        } else if ty == 4u32 || ty == 5u32 {
-            let x = rd_i32(ev + 64u64)
-            let y = rd_i32(ev + 68u64)
-            let state = rd_u32(ev + 80u64)
-            let button = rd_u32(ev + 84u64)
-            if ty == 4u32 && (button == 4u32 || button == 5u32) {
+        } else if ty == 4i32 || ty == 5i32 {
+            let ev = ev_read<XButtonEvent>(xev)
+            let x = ev.x
+            let y = ev.y
+            let state = ev.state
+            let button = ev.button
+            if ty == 4i32 && (button == 4u32 || button == 5u32) {
                 let b = if button == 4u32 { 16i32 } else { -16i32 }
                 push_ev(host, 6u32, 0u32, 0i32, b)
             } else if button <= 3u32 {
                 let code = if button == 3u32 { 1u32 } else if button == 2u32 { 2u32 } else { 0u32 }
                 let mods = modbits(state) | (code << 16u32)
-                push_ev(host, if ty == 4u32 { 4u32 } else { 5u32 }, mods, x * 16, y * 16)
+                push_ev(host, if ty == 4i32 { 4u32 } else { 5u32 }, mods, x * 16, y * 16)
             }
-        } else if ty == 6u32 {
-            let x = rd_i32(ev + 64u64)
-            let y = rd_i32(ev + 68u64)
-            let state = rd_u32(ev + 80u64)
+        } else if ty == 6i32 {
+            let ev = ev_read<XMotionEvent>(xev)
+            let x = ev.x
+            let y = ev.y
+            let state = ev.state
             push_ev(host, 3u32, modbits(state), x * 16, y * 16)
-        } else if ty == 2u32 {
-            let state = rd_u32(ev + 80u64)
-            let keycode = rd_u32(ev + 84u64)
+        } else if ty == 2i32 {
+            let ev = ev_read<XKeyEvent>(xev)
+            let state = ev.state
+            let keycode = ev.keycode
             let mods = modbits(state)
-            let ks = XCall.lookup_keysym(g(host, F_XKEYSYM), mut_at(ev), 0i32).to_u64()
+            let key_ev = mut_at<XKeyEvent>(xev.raw())
+            let ks = XCall.lookup_keysym(fn_at(host, F_XKEYSYM), key_ev, 0i32).to_u64()
             let named = named_key(ks)
             if named != 0i32 {
                 push_ev(host, 7u32, mods, named, keycode.to_i32())
             } else {
-                let buf = ev + 160u64
-                let ks_out = host + OFF_NUM
-                let st_out = host + OFF_NUM + 16u64
-                wr_u64(ks_out, 0u64)
-                wr_u32(st_out, 0u32)
-                let n = XCall.lookup_string(g(host, F_XLOOKUPSTR), mut_at(ev), mut_at(buf), 8i32, mut_at(ks_out), mut_at(st_out))
+                let cur = st_read(host)
+                cur.lookup_ks.write(xword_cell(0u64))
+                cur.lookup_status.write(0i32)
+                let n = XCall.lookup_string(fn_at(host, F_XLOOKUPSTR), key_ev, cur.key_buf, 8i32, cur.lookup_ks, cur.lookup_status)
                 if n > 0i32 {
-                    let scalar = rd_u8(buf).to_u32()
+                    let scalar = cur.key_buf.read().to_u32()
                     if scalar >= 32u32 && scalar < 127u32 {
                         if (mods & 0x9u32) != 0u32 {
                             let ch = if scalar >= 65u32 && scalar <= 90u32 { scalar + 32u32 } else { scalar }
@@ -552,19 +683,22 @@ fn process_x(host: u64) needs { std.Unsafe, XCall, CairoCall } {
                     }
                 }
             }
-        } else if ty == 9u32 {
+        } else if ty == 9i32 {
             push_ev(host, 13u32, 0u32, 0i32, 0i32)
-        } else if ty == 10u32 {
+        } else if ty == 10i32 {
             push_ev(host, 12u32, 0u32, 0i32, 0i32)
-        } else if ty == 33u32 {
+        } else if ty == 33i32 {
             push_ev(host, 10u32, 0u32, 0i32, 0i32)
-        } else if ty == 17u32 {
-            s(host, S_CLOSED, 1u64)
+        } else if ty == 17i32 {
+            let cur = st_read(host)
+            cur.closed = true
+            st_write(host, cur)
             push_ev(host, 10u32, 0u32, 0i32, 0i32)
         }
         guard += 1u64
     }
 }
+
 
 fn b_u16(b: [u8], off: u64) -> u16 { std.bytes.load_u16_le(b, off) }
 fn b_u32(b: [u8], off: u64) -> u32 { std.bytes.load_u32_le(b, off) }
@@ -590,59 +724,59 @@ fn premul(r: f32, gr: f32, b: f32, a: f32) -> (f64, f64, f64, f64) {
     (lin_to_srgb(r / aa), lin_to_srgb(gr / aa), lin_to_srgb(b / aa), aa.to_f64())
 }
 
-fn rgba(host: u64, cr: u64, r: f64, gr: f64, b: f64, a: f64) needs { std.Unsafe, XCall, CairoCall } {
-    let fp = g(host, F_CRGBA)
-    CairoCall.rgba(fp, mut_at(cr), r, gr, b, a)
+fn rgba(host: u64, cr: std.ffi.MutPtr<()>, r: f64, gr: f64, b: f64, a: f64) needs { std.Unsafe, XCall, CairoCall } {
+    let fp = fn_at(host, F_CRGBA)
+    CairoCall.rgba(fp, cr, r, gr, b, a)
 }
-fn clip_rect(host: u64, cr: u64, x: f64, y: f64, w: f64, h: f64) needs { std.Unsafe, XCall, CairoCall } {
-    let _ = CairoCall.new_path(g(host, F_CNEWPATH), mut_at(cr))
-    let fp = g(host, F_CRECT)
-    CairoCall.rect(fp, mut_at(cr), x, y, w, h)
-    let _ = CairoCall.clip(g(host, F_CCLIP), mut_at(cr))
+fn clip_rect(host: u64, cr: std.ffi.MutPtr<()>, x: f64, y: f64, w: f64, h: f64) needs { std.Unsafe, XCall, CairoCall } {
+    let _ = CairoCall.new_path(fn_at(host, F_CNEWPATH), cr)
+    let fp = fn_at(host, F_CRECT)
+    CairoCall.rect(fp, cr, x, y, w, h)
+    let _ = CairoCall.clip(fn_at(host, F_CCLIP), cr)
 }
-fn rounded_path(host: u64, cr: u64, x: f64, y: f64, w: f64, h: f64, rtl0: f64, rtr0: f64, rbr0: f64, rbl0: f64) needs { std.Unsafe, XCall, CairoCall } {
+fn rounded_path(host: u64, cr: std.ffi.MutPtr<()>, x: f64, y: f64, w: f64, h: f64, rtl0: f64, rtr0: f64, rbr0: f64, rbl0: f64) needs { std.Unsafe, XCall, CairoCall } {
     let lim = std.f64.min(w, h) * 0.5
     let rtl = std.f64.max(0.0, std.f64.min(lim, rtl0))
     let rtr = std.f64.max(0.0, std.f64.min(lim, rtr0))
     let rbr = std.f64.max(0.0, std.f64.min(lim, rbr0))
     let rbl = std.f64.max(0.0, std.f64.min(lim, rbl0))
-    let _ = CairoCall.new_path(g(host, F_CNEWPATH), mut_at(cr))
-    let mv = g(host, F_CMOVETO)
-    let ln = g(host, F_CLINETO)
-    let ar = g(host, F_CARC)
-    CairoCall.move_to(mv, mut_at(cr), x + rtl, y)
-    CairoCall.line_to(ln, mut_at(cr), x + w - rtr, y)
+    let _ = CairoCall.new_path(fn_at(host, F_CNEWPATH), cr)
+    let mv = fn_at(host, F_CMOVETO)
+    let ln = fn_at(host, F_CLINETO)
+    let ar = fn_at(host, F_CARC)
+    CairoCall.move_to(mv, cr, x + rtl, y)
+    CairoCall.line_to(ln, cr, x + w - rtr, y)
     if rtr > 0.01 {
-        CairoCall.arc(ar, mut_at(cr), x + w - rtr, y + rtr, rtr, -1.5707963267948966, 0.0)
+        CairoCall.arc(ar, cr, x + w - rtr, y + rtr, rtr, -1.5707963267948966, 0.0)
     } else {
-        CairoCall.line_to(ln, mut_at(cr), x + w, y)
+        CairoCall.line_to(ln, cr, x + w, y)
     }
     if rbr > 0.01 {
-        CairoCall.arc(ar, mut_at(cr), x + w - rbr, y + h - rbr, rbr, 0.0, 1.5707963267948966)
+        CairoCall.arc(ar, cr, x + w - rbr, y + h - rbr, rbr, 0.0, 1.5707963267948966)
     } else {
-        CairoCall.line_to(ln, mut_at(cr), x + w, y + h)
+        CairoCall.line_to(ln, cr, x + w, y + h)
     }
     if rbl > 0.01 {
-        CairoCall.arc(ar, mut_at(cr), x + rbl, y + h - rbl, rbl, 1.5707963267948966, 3.141592653589793)
+        CairoCall.arc(ar, cr, x + rbl, y + h - rbl, rbl, 1.5707963267948966, 3.141592653589793)
     } else {
-        CairoCall.line_to(ln, mut_at(cr), x, y + h)
+        CairoCall.line_to(ln, cr, x, y + h)
     }
     if rtl > 0.01 {
-        CairoCall.arc(ar, mut_at(cr), x + rtl, y + rtl, rtl, 3.141592653589793, 4.71238898038469)
+        CairoCall.arc(ar, cr, x + rtl, y + rtl, rtl, 3.141592653589793, 4.71238898038469)
     } else {
-        CairoCall.line_to(ln, mut_at(cr), x, y)
+        CairoCall.line_to(ln, cr, x, y)
     }
-    let _ = CairoCall.close_path(g(host, F_CCLOSE), mut_at(cr))
+    let _ = CairoCall.close_path(fn_at(host, F_CCLOSE), cr)
 }
 
-fn fill_rounded(host: u64, cr: u64, x: f64, y: f64, w: f64, h: f64, rtl: f64, rtr: f64, rbr: f64, rbl: f64, r: f64, gr: f64, b: f64, a: f64) needs { std.Unsafe, XCall, CairoCall } {
+fn fill_rounded(host: u64, cr: std.ffi.MutPtr<()>, x: f64, y: f64, w: f64, h: f64, rtl: f64, rtr: f64, rbr: f64, rbl: f64, r: f64, gr: f64, b: f64, a: f64) needs { std.Unsafe, XCall, CairoCall } {
     if a <= 0.0 || !(w > 0.0) || !(h > 0.0) { return }
     rounded_path(host, cr, x, y, w, h, rtl, rtr, rbr, rbl)
     rgba(host, cr, r, gr, b, a)
-    let _ = CairoCall.fill(g(host, F_CFILL), mut_at(cr))
+    let _ = CairoCall.fill(fn_at(host, F_CFILL), cr)
 }
 
-fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
+fn draw_quad(host: u64, cr: std.ffi.MutPtr<()>, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
     let rx = b_f32(b, 0u64).to_f64()
     let ry = b_f32(b, 4u64).to_f64()
     let rw = b_f32(b, 8u64).to_f64()
@@ -658,8 +792,9 @@ fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) ne
     let bw = b_half(b, 48u64).to_f64()
     let (fr, fg, fb, fa) = premul(b_half(b, 56u64), b_half(b, 58u64), b_half(b, 60u64), b_half(b, 62u64))
     let (br, bg, bb, ba) = premul(b_half(b, 64u64), b_half(b, 66u64), b_half(b, 68u64), b_half(b, 70u64))
-    let w = g(host, S_W).to_f64()
-    let h = g(host, S_H).to_f64()
+    let cur = st_read(host)
+    let w = cur.width.to_f64()
+    let h = cur.height.to_f64()
     let clx0 = 0.0
     let cly0 = 0.0
     let clw0 = w
@@ -697,7 +832,7 @@ fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) ne
         }
     }
     if !(clw > 0.0) || !(clh > 0.0) { return }
-    let _ = CairoCall.save(g(host, F_CSAVE), mut_at(cr))
+    let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
     clip_rect(host, cr, clx, cly, clw, clh)
     if kind == 4u32 {
         if fa > 0.0 {
@@ -706,14 +841,14 @@ fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) ne
             let cx = rx + rw * 0.5
             let cy = ry + rh * 0.5
             let rad = std.f64.max(rw, rh) * 0.5
-            let pat = CairoCall.radial(g(host, F_CRADIAL), cx, cy, 0.0, cx, cy, rad).raw()
-            if pat != 0u64 {
-                let st = g(host, F_CSTOP)
-                CairoCall.stop_rgba(st, mut_at(pat), 0.0, fr, fg, fb, fa)
-                CairoCall.stop_rgba(st, mut_at(pat), 1.0, fr, fg, fb, 0.0)
-                let _ = CairoCall.source(g(host, F_CSOURCE), mut_at(cr), mut_at(pat))
-                let _ = CairoCall.paint(g(host, F_CPAINT), mut_at(cr))
-                let _ = CairoCall.pattern_destroy(g(host, F_CPATDESTROY), mut_at(pat))
+            let pat = CairoCall.radial(fn_at(host, F_CRADIAL), cx, cy, 0.0, cx, cy, rad)
+            if !pat.is_null() {
+                let st = fn_at(host, F_CSTOP)
+                CairoCall.stop_rgba(st, pat, 0.0, fr, fg, fb, fa)
+                CairoCall.stop_rgba(st, pat, 1.0, fr, fg, fb, 0.0)
+                let _ = CairoCall.source(fn_at(host, F_CSOURCE), cr, pat)
+                let _ = CairoCall.paint(fn_at(host, F_CPAINT), cr)
+                let _ = CairoCall.pattern_destroy(fn_at(host, F_CPATDESTROY), pat)
             }
         }
     } else if kind == 5u32 {
@@ -722,15 +857,15 @@ fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) ne
         let y0 = ry
         let x1 = if vertical { rx } else { rx + rw }
         let y1 = if vertical { ry + rh } else { ry }
-        let pat = CairoCall.linear(g(host, F_CLINEAR), x0, y0, x1, y1).raw()
-        if pat != 0u64 {
-            let st = g(host, F_CSTOP)
-            CairoCall.stop_rgba(st, mut_at(pat), 0.0, fr, fg, fb, fa)
-            CairoCall.stop_rgba(st, mut_at(pat), 1.0, br, bg, bb, ba)
+        let pat = CairoCall.linear(fn_at(host, F_CLINEAR), x0, y0, x1, y1)
+        if !pat.is_null() {
+            let st = fn_at(host, F_CSTOP)
+            CairoCall.stop_rgba(st, pat, 0.0, fr, fg, fb, fa)
+            CairoCall.stop_rgba(st, pat, 1.0, br, bg, bb, ba)
             rounded_path(host, cr, rx, ry, rw, rh, rtl, rtr, rbr, rbl)
-            let _ = CairoCall.source(g(host, F_CSOURCE), mut_at(cr), mut_at(pat))
-            let _ = CairoCall.fill(g(host, F_CFILL), mut_at(cr))
-            let _ = CairoCall.pattern_destroy(g(host, F_CPATDESTROY), mut_at(pat))
+            let _ = CairoCall.source(fn_at(host, F_CSOURCE), cr, pat)
+            let _ = CairoCall.fill(fn_at(host, F_CFILL), cr)
+            let _ = CairoCall.pattern_destroy(fn_at(host, F_CPATDESTROY), pat)
         }
     } else {
         if bw > 0.01 && ba > 0.0 {
@@ -744,11 +879,11 @@ fn draw_quad(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) ne
             }
         }
     }
-    let _ = CairoCall.restore(g(host, F_CRESTORE), mut_at(cr))
+    let _ = CairoCall.restore(fn_at(host, F_CRESTORE), cr)
 }
 
 
-fn draw_tri(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
+fn draw_tri(host: u64, cr: std.ffi.MutPtr<()>, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
     let ax = b_f32(b, 0u64).to_f64()
     let ay = b_f32(b, 4u64).to_f64()
     let bx = b_f32(b, 8u64).to_f64()
@@ -760,7 +895,7 @@ fn draw_tri(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) nee
     let (gr, gg, gb, ga) = premul(b_half(b, 40u64), b_half(b, 42u64), b_half(b, 44u64), b_half(b, 46u64))
     if aa <= 0.0 && ba <= 0.0 && ga <= 0.0 { return }
     let meta0 = b_u32(b, 48u64)
-    let _ = CairoCall.save(g(host, F_CSAVE), mut_at(cr))
+    let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
     let clip_ok = true
     if clip_ok && meta0 != 0xFFFFFFFFu32 && meta0.to_u64() < clip_count {
         let cb = clips[meta0.to_u64()].b
@@ -773,68 +908,68 @@ fn draw_tri(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) nee
     let solid = std.f64.abs(ar - br) < 0.0001 && std.f64.abs(ag - bg) < 0.0001 && std.f64.abs(ab - bb) < 0.0001
         && std.f64.abs(ar - gr) < 0.0001 && std.f64.abs(ag - gg) < 0.0001 && std.f64.abs(ab - gb) < 0.0001
     if solid {
-        let _ = CairoCall.new_path(g(host, F_CNEWPATH), mut_at(cr))
-        let mv = g(host, F_CMOVETO)
-        let ln = g(host, F_CLINETO)
-        CairoCall.move_to(mv, mut_at(cr), ax, ay)
-        CairoCall.line_to(ln, mut_at(cr), bx, by)
-        CairoCall.line_to(ln, mut_at(cr), cx, cy)
-        let _ = CairoCall.close_path(g(host, F_CCLOSE), mut_at(cr))
+        let _ = CairoCall.new_path(fn_at(host, F_CNEWPATH), cr)
+        let mv = fn_at(host, F_CMOVETO)
+        let ln = fn_at(host, F_CLINETO)
+        CairoCall.move_to(mv, cr, ax, ay)
+        CairoCall.line_to(ln, cr, bx, by)
+        CairoCall.line_to(ln, cr, cx, cy)
+        let _ = CairoCall.close_path(fn_at(host, F_CCLOSE), cr)
         rgba(host, cr, ar, ag, ab, aa)
-        let _ = CairoCall.fill(g(host, F_CFILL), mut_at(cr))
+        let _ = CairoCall.fill(fn_at(host, F_CFILL), cr)
     } else {
-        let pat = CairoCall.mesh_create(g(host, F_CMESH)).raw()
-        if pat != 0u64 {
-            let _ = CairoCall.mesh_begin(g(host, F_CMESHBEGIN), mut_at(pat))
-            let mm = g(host, F_CMESHMOVE)
-            let ml = g(host, F_CMESHLINE)
-            CairoCall.mesh_move_to(mm, mut_at(pat), ax, ay)
-            CairoCall.mesh_line_to(ml, mut_at(pat), bx, by)
-            CairoCall.mesh_line_to(ml, mut_at(pat), cx, cy)
-            let mc = g(host, F_CMESHCOLOR)
-            CairoCall.mesh_color(mc, mut_at(pat), 0u32, ar, ag, ab, aa)
-            CairoCall.mesh_color(mc, mut_at(pat), 1u32, br, bg, bb, ba)
-            CairoCall.mesh_color(mc, mut_at(pat), 2u32, gr, gg, gb, ga)
-            let _ = CairoCall.mesh_end(g(host, F_CMESHEND), mut_at(pat))
-            let _ = CairoCall.source(g(host, F_CSOURCE), mut_at(cr), mut_at(pat))
-            let _ = CairoCall.paint(g(host, F_CPAINT), mut_at(cr))
-            let _ = CairoCall.pattern_destroy(g(host, F_CPATDESTROY), mut_at(pat))
+        let pat = CairoCall.mesh_create(fn_at(host, F_CMESH))
+        if !pat.is_null() {
+            let _ = CairoCall.mesh_begin(fn_at(host, F_CMESHBEGIN), pat)
+            let mm = fn_at(host, F_CMESHMOVE)
+            let ml = fn_at(host, F_CMESHLINE)
+            CairoCall.mesh_move_to(mm, pat, ax, ay)
+            CairoCall.mesh_line_to(ml, pat, bx, by)
+            CairoCall.mesh_line_to(ml, pat, cx, cy)
+            let mc = fn_at(host, F_CMESHCOLOR)
+            CairoCall.mesh_color(mc, pat, 0u32, ar, ag, ab, aa)
+            CairoCall.mesh_color(mc, pat, 1u32, br, bg, bb, ba)
+            CairoCall.mesh_color(mc, pat, 2u32, gr, gg, gb, ga)
+            let _ = CairoCall.mesh_end(fn_at(host, F_CMESHEND), pat)
+            let _ = CairoCall.source(fn_at(host, F_CSOURCE), cr, pat)
+            let _ = CairoCall.paint(fn_at(host, F_CPAINT), cr)
+            let _ = CairoCall.pattern_destroy(fn_at(host, F_CPATDESTROY), pat)
         }
     }
-    let _ = CairoCall.restore(g(host, F_CRESTORE), mut_at(cr))
+    let _ = CairoCall.restore(fn_at(host, F_CRESTORE), cr)
 }
 
 fn img_slot_of(host: u64, id: u64) -> i64 needs { std.Unsafe } {
     if id == 0u64 { return -1i64 }
+    let imgs = st_read(host).images
     let i = 0u64
     while i < S_IMG_SLOTS {
-        let base = S_IMG_BASE + i * S_IMG_STRIDE
-        if g(host, base + 1u64) == id { return i.to_i64() }
+        if imgs.read_at(i).id == id { return i.to_i64() }
         i += 1u64
     }
     -1i64
 }
 fn img_empty(host: u64) -> i64 needs { std.Unsafe } {
+    let imgs = st_read(host).images
     let i = 0u64
     while i < S_IMG_SLOTS {
-        let base = S_IMG_BASE + i * S_IMG_STRIDE
-        if g(host, base + 1u64) == 0u64 { return i.to_i64() }
+        if imgs.read_at(i).id == 0u64 { return i.to_i64() }
         i += 1u64
     }
     -1i64
 }
 fn img_next_id(host: u64) -> u64 needs { std.Unsafe } {
+    let imgs = st_read(host).images
     let mx = 0u64
     let i = 0u64
     while i < S_IMG_SLOTS {
-        let base = S_IMG_BASE + i * S_IMG_STRIDE
-        let v = g(host, base + 1u64)
+        let v = imgs.read_at(i).id
         if v > mx { mx = v }
         i += 1u64
     }
     mx + 1u64
 }
-fn draw_image(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
+fn draw_image(host: u64, cr: std.ffi.MutPtr<()>, b: [u8], clips: [ClipRect], clip_count: u64) needs { std.Unsafe, XCall, CairoCall } {
     let rx = b_f32(b, 0u64).to_f64()
     let ry = b_f32(b, 4u64).to_f64()
     let rw = b_f32(b, 8u64).to_f64()
@@ -850,16 +985,16 @@ fn draw_image(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) n
     let flags = b_u32(b, 60u64)
     let slot = img_slot_of(host, iid)
     if slot < 0i64 { return }
-    let sb = S_IMG_BASE + slot.to_u64() * S_IMG_STRIDE
-    let data = g(host, sb + 2u64)
-    let surf = g(host, sb + 3u64)
-    let iw = g(host, sb + 4u64).to_f64()
-    let ih = g(host, sb + 5u64).to_f64()
-    if surf == 0u64 || data == 0u64 { return }
+    let cur = st_read(host)
+    let img = cur.images.read_at(slot.to_u64())
+    let surf = img.surf
+    let iw = img.w.to_f64()
+    let ih = img.h.to_f64()
+    if surf.is_null() || img.data.is_null() { return }
     let clx0 = 0.0
     let cly0 = 0.0
-    let clw0 = g(host, S_W).to_f64()
-    let clh0 = g(host, S_H).to_f64()
+    let clw0 = cur.width.to_f64()
+    let clh0 = cur.height.to_f64()
     let clx = clx0
     let cly = cly0
     let clw = clw0
@@ -898,55 +1033,57 @@ fn draw_image(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64) n
     let x1 = std.f64.min(clx + clw, rx + rw)
     let y1 = std.f64.min(cly + clh, ry + rh)
     if !(x1 > x0) || !(y1 > y0) { return }
-    let pat = CairoCall.pattern_for_surface(g(host, F_CPATSURF), mut_at(surf)).raw()
-    if pat == 0u64 { return }
+    let pat = CairoCall.pattern_for_surface(fn_at(host, F_CPATSURF), surf)
+    if pat.is_null() { return }
     let du = if u1 > u0 { u1 - u0 } else { 1.0 }
     let dv = if v1 > v0 { v1 - v0 } else { 1.0 }
     let sx = du * iw / rw
     let sy = dv * ih / rh
     let tx = u0 * iw - rx * sx
     let ty = v0 * ih - ry * sy
-    let mat = host + OFF_NUM
-    wr_f64(mat + 0u64, sx)
-    wr_f64(mat + 8u64, 0.0)
-    wr_f64(mat + 16u64, 0.0)
-    wr_f64(mat + 24u64, sy)
-    wr_f64(mat + 32u64, tx)
-    wr_f64(mat + 40u64, ty)
-    let _ = CairoCall.pattern_set_matrix(g(host, F_CPATMAT), mut_at(pat), mut_at(mat))
-    let _ = CairoCall.pattern_set_filter(g(host, F_CPATFILTER), mut_at(pat), 4i32)
-    let _ = CairoCall.save(g(host, F_CSAVE), mut_at(cr))
+    let mat = cur.matrix
+    mat.write_at(0u64, sx)
+    mat.write_at(1u64, 0.0)
+    mat.write_at(2u64, 0.0)
+    mat.write_at(3u64, sy)
+    mat.write_at(4u64, tx)
+    mat.write_at(5u64, ty)
+    let _ = CairoCall.pattern_set_matrix(fn_at(host, F_CPATMAT), pat, mat)
+    let _ = CairoCall.pattern_set_filter(fn_at(host, F_CPATFILTER), pat, 4i32)
+    let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
     clip_rect(host, cr, x0, y0, x1 - x0, y1 - y0)
-    let _ = CairoCall.source(g(host, F_CSOURCE), mut_at(cr), mut_at(pat))
-    let _ = CairoCall.paint_alpha(g(host, F_CPAINT_A), mut_at(cr), ta)
-    let _ = CairoCall.pattern_destroy(g(host, F_CPATDESTROY), mut_at(pat))
-    let _ = CairoCall.restore(g(host, F_CRESTORE), mut_at(cr))
+    let _ = CairoCall.source(fn_at(host, F_CSOURCE), cr, pat)
+    let _ = CairoCall.paint_alpha(fn_at(host, F_CPAINT_A), cr, ta)
+    let _ = CairoCall.pattern_destroy(fn_at(host, F_CPATDESTROY), pat)
+    let _ = CairoCall.restore(fn_at(host, F_CRESTORE), cr)
 }
 
-fn font_for(host: u64, cr: u64, face: u8, size_pt: f64) needs { std.Unsafe, XCall, CairoCall } {
+fn font_for(host: u64, cr: std.ffi.MutPtr<()>, face: u8, size_pt: f64) needs { std.Unsafe, XCall, CairoCall } {
     let mono = face == 4u8 || face == 6u8
     let family = if mono { std.ffi.cstr_static("monospace") } else { std.ffi.cstr_static("sans") }
     let bold = face == 1u8 || face == 2u8 || face == 3u8 || face == 6u8
-    CairoCall.font_face(g(host, F_CFONT), mut_at(cr), family, 0i32, if bold { 1i32 } else { 0i32 })
-    CairoCall.font_size(g(host, F_CFONTSIZE), mut_at(cr), size_pt)
+    CairoCall.font_face(fn_at(host, F_CFONT), cr, family, 0i32, if bold { 1i32 } else { 0i32 })
+    CairoCall.font_size(fn_at(host, F_CFONTSIZE), cr, size_pt)
 }
 
 
 fn measure_text_h(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u8]) -> f32 needs { std.Unsafe, XCall, CairoCall } {
     let _ = family
-    let cr = g(host, S_CR)
-    if cr == 0u64 || text.len == 0u64 { return text.len.to_f32() * size_pt * 0.58f32 }
+    let cur = st_read(host)
+    let cr = cur.cr
+    if cr.is_null() || text.len == 0u64 { return text.len.to_f32() * size_pt * 0.58f32 }
     font_for(host, cr, weight.to_u8(), size_pt.to_f64())
+    let scratch = cur.scratch
     let n = if text.len < 1800u64 { text.len } else { 1800u64 }
     let i = 0u64
-    while i < n { wr_u8(host + OFF_SCRATCH + i, text[i]); i += 1u64 }
-    wr_u8(host + OFF_SCRATCH + n, 0u8)
-    let ext = host + OFF_NUM + 64u64
-    let _ = CairoCall.text_extents(g(host, F_CTEXTEXT), mut_at(cr), ptr_at(host + OFF_SCRATCH), mut_at(ext))
-    rd_f64(ext + 32u64).to_f32()
+    while i < n { scratch.write_at(i, text[i]); i += 1u64 }
+    scratch.write_at(n, 0u8)
+    let ext = cur.text_ext
+    let _ = CairoCall.text_extents(fn_at(host, F_CTEXTEXT), cr, std.ffi.Ptr.as_const(scratch), ext)
+    ext.read_at(4u64).to_f32()
 }
 
-fn draw_text(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64, text_bytes: [u8]) needs { std.Unsafe, XCall, CairoCall } {
+fn draw_text(host: u64, cr: std.ffi.MutPtr<()>, b: [u8], clips: [ClipRect], clip_count: u64, text_bytes: [u8]) needs { std.Unsafe, XCall, CairoCall } {
     let lrx = b_f32(b, 0u64).to_f64()
     let lry = b_f32(b, 4u64).to_f64()
     let lrw = b_f32(b, 8u64).to_f64()
@@ -991,17 +1128,19 @@ fn draw_text(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64, te
     }
     if !(ew > 0.0) || !(eh > 0.0) { return }
     let sub = text_bytes[byte_off..byte_off + byte_len]
+    let cur = st_read(host)
+    let scratch = cur.scratch
     let n = if sub.len < 1800u64 { sub.len } else { 1800u64 }
     let i = 0u64
-    while i < n { wr_u8(host + OFF_SCRATCH + i, sub[i]); i += 1u64 }
-    wr_u8(host + OFF_SCRATCH + n, 0u8)
+    while i < n { scratch.write_at(i, sub[i]); i += 1u64 }
+    scratch.write_at(n, 0u8)
     let size_pt = (size_milli.to_f64() / 16.0)
-    let _ = CairoCall.save(g(host, F_CSAVE), mut_at(cr))
+    let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
     clip_rect(host, cr, ex, ey, ew, eh)
     font_for(host, cr, face, size_pt)
-    let ext = host + OFF_NUM + 64u64
-    let _ = CairoCall.text_extents(g(host, F_CTEXTEXT), mut_at(cr), ptr_at(host + OFF_SCRATCH), mut_at(ext))
-    let adv = rd_f64(ext + 32u64)
+    let ext = cur.text_ext
+    let _ = CairoCall.text_extents(fn_at(host, F_CTEXTEXT), cr, std.ffi.Ptr.as_const(scratch), ext)
+    let adv = ext.read_at(4u64)
     let al = align & 3u8
     let pen_x = if al == 1u8 { rx + (rw - adv) * 0.5 } else if al == 2u8 { rx + rw - adv } else { rx }
     let asc = size_pt * 0.80
@@ -1009,10 +1148,10 @@ fn draw_text(host: u64, cr: u64, b: [u8], clips: [ClipRect], clip_count: u64, te
     let cap = size_pt * 0.70
     let base = if (align & 4u8) != 0u8 { ry + (rh + cap) * 0.5 } else { ry + (rh + asc - desc) * 0.5 }
     rgba(host, cr, cr8.to_f64() / 255.0, cg8.to_f64() / 255.0, cb8.to_f64() / 255.0, alpha.to_f64() / 255.0)
-    let mv = g(host, F_CMOVETO)
-    CairoCall.move_to(mv, mut_at(cr), pen_x, base)
-    let _ = CairoCall.show_text(g(host, F_CSHOWTEXT), mut_at(cr), ptr_at(host + OFF_SCRATCH))
-    let _ = CairoCall.restore(g(host, F_CRESTORE), mut_at(cr))
+    let mv = fn_at(host, F_CMOVETO)
+    CairoCall.move_to(mv, cr, pen_x, base)
+    let _ = CairoCall.show_text(fn_at(host, F_CSHOWTEXT), cr, std.ffi.Ptr.as_const(scratch))
+    let _ = CairoCall.restore(fn_at(host, F_CRESTORE), cr)
     let _ = (ex, ey, ew, eh)
 }
 
@@ -1027,50 +1166,84 @@ fn setup_host(host: u64, w: u64, h: u64, title: [u8]) -> bool needs { std.Unsafe
     }
     if !load_x11(host, libx) { return false }
     if !load_cairo(host, libc) { return false }
-    let display = match XCall.open_display(g(host, F_XOPEN), Option<std.ffi.CStr>.None) {
-        .Some(v) => v.raw(),
+    let display = match XCall.open_display(fn_at(host, F_XOPEN), Option<std.ffi.CStr>.None) {
+        .Some(v) => v,
         .None => return false,
     }
-    if display == 0u64 { return false }
-    s(host, S_DISPLAY, display)
-    let screen = XCall.default_screen(g(host, F_XSCREEN), mut_at(display))
-    s(host, S_SCREEN, screen.to_u64())
-    let root = XCall.default_root_window(g(host, F_XROOT), mut_at(display)).to_u64()
-    let visual = XCall.default_visual(g(host, F_XVISUAL), mut_at(display), screen).raw()
-    s(host, S_VISUAL, visual)
-    let win = XCall.create_simple_window(g(host, F_XCREATE), mut_at(display), std.ffi.CULong.from_u64(root), 0i32, 0i32, w.to_u32(), h.to_u32(), 0u32, std.ffi.CULong.from_u64(0u64), std.ffi.CULong.from_u64(0u64)).to_u64()
-    if win == 0u64 { return false }
-    s(host, S_WIN, win)
+    if display.is_null() { return false }
+    let st = st_read(host)
+    st.display = display
+    let screen = XCall.default_screen(fn_at(host, F_XSCREEN), display)
+    st.screen = screen
+    let root = XCall.default_root_window(fn_at(host, F_XROOT), display)
+    let visual = XCall.default_visual(fn_at(host, F_XVISUAL), display, screen)
+    st.visual = visual
+    let win = XCall.create_simple_window(fn_at(host, F_XCREATE), display, root, 0i32, 0i32, w.to_u32(), h.to_u32(), 0u32, xcu(0u64), xcu(0u64))
+    if win.to_u64() == 0u64 { return false }
+    st.win = win
+    st_write(host, st)
     let title_ptr = put_cstr(host, title)
-    let _ = XCall.store_name(g(host, F_XSTORE), mut_at(display), std.ffi.CULong.from_u64(win), ptr_at(title_ptr))
+    let _ = XCall.store_name(fn_at(host, F_XSTORE), display, win, std.ffi.Ptr.as_const(title_ptr))
     let mask = 0x0022804Fu64
-    let _ = XCall.select_input(g(host, F_XSELECT), mut_at(display), std.ffi.CULong.from_u64(win), std.ffi.CLong.from_i64(mask.to_i64()))
-    let atom = XCall.intern_atom(g(host, F_XINTERN), mut_at(display), std.ffi.cstr_static("WM_DELETE_WINDOW"), 0i32).to_u64()
-    s(host, S_WM_DELETE, atom)
-    let proto = XCall.intern_atom(g(host, F_XINTERN), mut_at(display), std.ffi.cstr_static("WM_PROTOCOLS"), 0i32).to_u64()
-    s(host, S_ATOM_PROTO, proto)
-    let proto_slot = host + OFF_NUM + 32u64
-    wr_u64(proto_slot, atom)
-    let _ = XCall.set_wm_protocols(g(host, F_XPROTO), mut_at(display), std.ffi.CULong.from_u64(win), mut_at(proto_slot), 1i32)
-    let _ = XCall.map_window(g(host, F_XMAP), mut_at(display), std.ffi.CULong.from_u64(win))
-    let _ = XCall.flush(g(host, F_XFLUSH), mut_at(display))
-    let gc = match XCall.create_gc(g(host, F_XCREATEGC), mut_at(display), std.ffi.CULong.from_u64(win), std.ffi.CULong.from_u64(0u64), Option<std.ffi.MutPtr<()>>.None) {
-        .Some(v) => v.raw(),
-        .None => 0u64,
+    let _ = XCall.select_input(fn_at(host, F_XSELECT), display, win, std.ffi.CLong.from_i64(mask.to_i64()))
+    let atom = XCall.intern_atom(fn_at(host, F_XINTERN), display, std.ffi.cstr_static("WM_DELETE_WINDOW"), 0i32)
+    st.proto_cell.write(xword_cell(atom.to_u64()))
+    let _ = XCall.set_wm_protocols(fn_at(host, F_XPROTO), display, win, st.proto_cell, 1i32)
+    let _ = XCall.map_window(fn_at(host, F_XMAP), display, win)
+    let _ = XCall.flush(fn_at(host, F_XFLUSH), display)
+    let gc = match XCall.create_gc(fn_at(host, F_XCREATEGC), display, win, xcu(0u64), Option<std.ffi.MutPtr<()>>.None) {
+        .Some(v) => v,
+        .None => return false,
     }
-    if gc == 0u64 { return false }
-    s(host, S_GC, gc)
-    s(host, S_DEPTH, XCall.default_depth(g(host, F_XDEPTH), mut_at(display), screen).to_u64())
+    if gc.is_null() { return false }
+    st.gc = gc
+    st.depth = XCall.default_depth(fn_at(host, F_XDEPTH), display, screen)
+    st_write(host, st)
     if !create_backing(host, w, h) { return false }
-    s(host, S_VISIBLE, 1u64)
+    let st2 = st_read(host)
+    st2.visible = true
+    st_write(host, st2)
     true
 }
 
 fn host_alloc() -> u64 needs { std.Unsafe, LinuxSys } {
-    let m = LinuxSys.malloc(HOST_BYTES)
-    let p = m.raw()
-    if p != 0u64 { zero(p, HOST_BYTES) }
-    p
+    let m = LinuxSys.malloc(std.mem.size_of<HostState>())
+    if m.is_null() { return 0u64 }
+    let host = m.raw()
+    let st = empty_host()
+    st.fns = alloc_typed<std.ffi.Ptr<()>>(FN_COUNT)
+    st.events = alloc_typed<HostEvent>(EV_CAP)
+    st.images = alloc_typed<ImageSlot>(S_IMG_SLOTS)
+    st.scratch = alloc_bytes(SCRATCH_BYTES)
+    let xev = alloc_bytes(XEVENT_BYTES)
+    st.xevent = if xev.is_null() { std.ffi.MutPtr.null<()>() } else { mut_at<()>(xev.raw()) }
+    st.key_buf = alloc_bytes(16u64)
+    st.matrix = alloc_typed<f64>(8u64)
+    st.text_ext = alloc_typed<f64>(8u64)
+    st.font_ext = alloc_typed<f64>(8u64)
+    st.lookup_ks = alloc_typed<XWordCell>(1u64)
+    st.lookup_status = alloc_typed<i32>(1u64)
+    st.proto_cell = alloc_typed<XWordCell>(1u64)
+    if st.fns.is_null() || st.events.is_null() || st.images.is_null() || st.scratch.is_null()
+        || st.xevent.is_null() || st.key_buf.is_null() || st.matrix.is_null() || st.text_ext.is_null()
+        || st.font_ext.is_null() || st.lookup_ks.is_null() || st.lookup_status.is_null() || st.proto_cell.is_null()
+    {
+        release_host_state(st)
+        let _ = LinuxSys.free(m)
+        return 0u64
+    }
+    let i = 0u64
+    while i < FN_COUNT {
+        st.fns.write_at(i, std.ffi.Ptr.null<()>())
+        i += 1u64
+    }
+    let j = 0u64
+    while j < S_IMG_SLOTS {
+        st.images.write_at(j, empty_image())
+        j += 1u64
+    }
+    st_write(host, st)
+    host
 }
 
 @c_fn("blood_ui_capabilities")
@@ -1090,7 +1263,9 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
                 let ww = if w < 64u64 { 64u64 } else { w }
                 let hh = if h < 64u64 { 64u64 } else { h }
                 if !setup_host(host, ww, hh, title) {
-                    let _ = LinuxSys.free(mut_at(host))
+                    let st = st_read(host)
+                    release_host_state(st)
+                    let _ = LinuxSys.free(mut_at<u8>(host))
                     return 0u64
                 }
                 host
@@ -1105,20 +1280,22 @@ pub fn close_win(host: u64) -> u64 {
         provide { LinuxSys } {
             provide { XCall, CairoCall } {
                 if host == 0u64 { return 0u64 }
-                if g(host, S_CLOSED) != 0u64 { return 0u64 }
-                s(host, S_CLOSED, 1u64)
+                let st0 = st_read(host)
+                if st0.closed { return 0u64 }
+                let st = st0
+                st.closed = true
+                st_write(host, st)
                 destroy_backing(host)
-                let disp = g(host, S_DISPLAY)
-                let win = g(host, S_WIN)
-                let gc = g(host, S_GC)
-                if disp != 0u64 && gc != 0u64 {
-                    let _ = XCall.free_gc(g(host, F_XFREEGC), mut_at(disp), mut_at(gc))
-                    s(host, S_GC, 0u64)
+                let cur = st_read(host)
+                if !cur.display.is_null() && !cur.gc.is_null() {
+                    let _ = XCall.free_gc(fn_at(host, F_XFREEGC), cur.display, cur.gc)
+                    cur.gc = std.ffi.MutPtr.null<()>()
                 }
-                if disp != 0u64 && win != 0u64 {
-                    let _ = XCall.destroy_window(g(host, F_XDESTROY), mut_at(disp), std.ffi.CULong.from_u64(win))
-                    let _ = XCall.flush(g(host, F_XFLUSH), mut_at(disp))
+                if !cur.display.is_null() && cur.win.to_u64() != 0u64 {
+                    let _ = XCall.destroy_window(fn_at(host, F_XDESTROY), cur.display, cur.win)
+                    let _ = XCall.flush(fn_at(host, F_XFLUSH), cur.display)
                 }
+                st_write(host, cur)
                 1u64
             }
         }
@@ -1133,13 +1310,17 @@ pub fn set_visible(host: u64, visible: u64) -> u64 {
     provide { std.Unsafe } {
         provide { XCall } {
             if host == 0u64 { return 0u64 }
-            let disp = g(host, S_DISPLAY)
-            let win = g(host, S_WIN)
-            if disp != 0u64 && win != 0u64 {
-                if visible != 0u64 { let _ = XCall.map_window(g(host, F_XMAP), mut_at(disp), std.ffi.CULong.from_u64(win)) } else { let _ = XCall.unmap_window(g(host, F_XUNMAP), mut_at(disp), std.ffi.CULong.from_u64(win)) }
-                let _ = XCall.flush(g(host, F_XFLUSH), mut_at(disp))
+            let st = st_read(host)
+            if !st.display.is_null() && st.win.to_u64() != 0u64 {
+                if visible != 0u64 {
+                    let _ = XCall.map_window(fn_at(host, F_XMAP), st.display, st.win)
+                } else {
+                    let _ = XCall.unmap_window(fn_at(host, F_XUNMAP), st.display, st.win)
+                }
+                let _ = XCall.flush(fn_at(host, F_XFLUSH), st.display)
             }
-            s(host, S_VISIBLE, visible)
+            st.visible = visible != 0u64
+            st_write(host, st)
             1u64
         }
     }
@@ -1150,12 +1331,11 @@ pub fn set_title_win(host: u64, title: [u8]) -> u64 {
     provide { std.Unsafe } {
         provide { XCall } {
             if host == 0u64 { return 0u64 }
-            let disp = g(host, S_DISPLAY)
-            let win = g(host, S_WIN)
-            if disp != 0u64 && win != 0u64 {
+            let st = st_read(host)
+            if !st.display.is_null() && st.win.to_u64() != 0u64 {
                 let p = put_cstr(host, title)
-                let _ = XCall.store_name(g(host, F_XSTORE), mut_at(disp), std.ffi.CULong.from_u64(win), ptr_at(p))
-                let _ = XCall.flush(g(host, F_XFLUSH), mut_at(disp))
+                let _ = XCall.store_name(fn_at(host, F_XSTORE), st.display, st.win, std.ffi.Ptr.as_const(p))
+                let _ = XCall.flush(fn_at(host, F_XFLUSH), st.display)
             }
             1u64
         }
@@ -1171,11 +1351,10 @@ pub fn set_logical_size(host: u64, w_pt: u32, h_pt: u32) {
     provide { std.Unsafe } {
         provide { XCall } {
             if host == 0u64 { return }
-            let disp = g(host, S_DISPLAY)
-            let win = g(host, S_WIN)
-            if disp != 0u64 && win != 0u64 && w_pt >= 10u32 && h_pt >= 10u32 {
-                let _ = XCall.resize_window(g(host, F_XRESIZE), mut_at(disp), std.ffi.CULong.from_u64(win), w_pt, h_pt)
-                let _ = XCall.flush(g(host, F_XFLUSH), mut_at(disp))
+            let st = st_read(host)
+            if !st.display.is_null() && st.win.to_u64() != 0u64 && w_pt >= 10u32 && h_pt >= 10u32 {
+                let _ = XCall.resize_window(fn_at(host, F_XRESIZE), st.display, st.win, w_pt, h_pt)
+                let _ = XCall.flush(fn_at(host, F_XFLUSH), st.display)
             }
         }
     }
@@ -1193,7 +1372,7 @@ pub fn toggle_fullscreen(host: u64) -> u64 { let _ = host; 0u64 }
 pub fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 {
     provide { std.Unsafe } {
         if host == 0u64 { return 0u64 }
-        if g(host, S_EVLEN) >= EV_CAP { return 0u64 }
+        if st_read(host).ev_len.to_u64() >= EV_CAP { return 0u64 }
         push_ev(host, kind.to_u32(), mods.to_u32(), a.to_i32(), b.to_i32())
         1u64
     }
@@ -1209,34 +1388,26 @@ pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
                 let wait_ns = wait_ms * 1_000_000u64
                 loop {
                     process_x(host)
-                    let n_total = g(host, S_EVLEN)
+                    let cur = st_read(host)
+                    let n_total = cur.ev_len.to_u64()
                     if n_total > 0u64 {
                         let mut_n = if n_total < ev.len { n_total } else { ev.len }
                         let i = 0u64
                         while i < mut_n {
-                            let p = host + OFF_EVENTS + i * 24u64
-                            ev[i] = HostEvent {
-                                kind: rd_u32(p + 0u64)
-                                mods: rd_u32(p + 4u64)
-                                a: rd_i32(p + 8u64)
-                                b: rd_i32(p + 12u64)
-                                t_ns: rd_u64(p + 16u64)
-                            }
+                            ev[i] = cur.events.read_at(i)
                             i += 1u64
                         }
                         if mut_n < n_total {
                             let k = mut_n
                             while k < n_total {
-                                let src = host + OFF_EVENTS + k * 24u64
-                                let dst = host + OFF_EVENTS + (k - mut_n) * 24u64
-                                let j = 0u64
-                                while j < 24u64 { wr_u8(dst + j, rd_u8(src + j)); j += 1u64 }
+                                cur.events.write_at(k - mut_n, cur.events.read_at(k))
                                 k += 1u64
                             }
-                            s(host, S_EVLEN, n_total - mut_n)
+                            cur.ev_len = (n_total - mut_n).to_u32()
                         } else {
-                            s(host, S_EVLEN, 0u64)
+                            cur.ev_len = 0u32
                         }
+                        st_write(host, cur)
                         return mut_n
                     }
                     if wait_ms == 0u64 { return 0u64 }
@@ -1271,14 +1442,15 @@ pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8],
     provide { std.Unsafe } {
         provide { XCall, CairoCall } {
             if host == 0u64 { return 0u64 }
-            let cr = g(host, S_CR)
-            if cr == 0u64 { return 0u64 }
-            let surf = g(host, S_SURF)
-            let _ = CairoCall.save(g(host, F_CSAVE), mut_at(cr))
-            let cw = g(host, S_W).to_f64()
-            let ch = g(host, S_H).to_f64()
+            let cur = st_read(host)
+            let cr = cur.cr
+            if cr.is_null() { return 0u64 }
+            let surf = cur.surf
+            let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
+            let cw = cur.width.to_f64()
+            let ch = cur.height.to_f64()
             rgba(host, cr, 0.0, 0.0, 0.0, 1.0)
-            let _ = CairoCall.paint(g(host, F_CPAINT), mut_at(cr))
+            let _ = CairoCall.paint(fn_at(host, F_CPAINT), cr)
             let i = 0u64
             while i < quads.len { draw_quad(host, cr, quads[i].b, clips, clips.len); i += 1u64 }
             let ti = 0u64
@@ -1287,16 +1459,14 @@ pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8],
             while ii < images.len { draw_image(host, cr, images[ii].b, clips, clips.len); ii += 1u64 }
             let ri = 0u64
             while ri < runs.len { draw_text(host, cr, runs[ri].b, clips, clips.len, text_bytes); ri += 1u64 }
-            let _ = CairoCall.restore(g(host, F_CRESTORE), mut_at(cr))
-            let _ = CairoCall.surface_flush(g(host, F_CFLUSH), mut_at(surf))
-            let disp = g(host, S_DISPLAY)
-            let px = g(host, S_PIXMAP)
-            let win = g(host, S_WIN)
-            let gc = g(host, S_GC)
-            if disp != 0u64 && px != 0u64 && win != 0u64 && gc != 0u64 {
-                let _ = XCall.copy_area(g(host, F_XCOPYAREA), mut_at(disp), std.ffi.CULong.from_u64(px), std.ffi.CULong.from_u64(win), mut_at(gc), 0i32, 0i32, g(host, S_W).to_u32(), g(host, S_H).to_u32(), 0i32, 0i32)
+            let _ = CairoCall.restore(fn_at(host, F_CRESTORE), cr)
+            let _ = CairoCall.surface_flush(fn_at(host, F_CFLUSH), surf)
+            if !cur.display.is_null() && cur.pixmap.to_u64() != 0u64 && cur.win.to_u64() != 0u64 && !cur.gc.is_null() {
+                let _ = XCall.copy_area(fn_at(host, F_XCOPYAREA), cur.display, cur.pixmap, cur.win, cur.gc, 0i32, 0i32, cur.width, cur.height, 0i32, 0i32)
             }
-            let _ = XCall.flush(g(host, F_XFLUSH), mut_at(disp))
+            if !cur.display.is_null() {
+                let _ = XCall.flush(fn_at(host, F_XFLUSH), cur.display)
+            }
             let _ = (cw, ch)
             1u64
         }
@@ -1328,13 +1498,14 @@ pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
     provide { std.Unsafe } {
         provide { XCall, CairoCall } {
             if host != 0u64 {
-                let cr = g(host, S_CR)
-                if cr != 0u64 {
+                let cur = st_read(host)
+                let cr = cur.cr
+                if !cr.is_null() {
                     font_for(host, cr, face.to_u8(), size_pt.to_f64())
-                    let ext = host + OFF_NUM + 64u64
-                    let _ = CairoCall.font_extents(g(host, F_CFONTEXT), mut_at(cr), mut_at(ext))
-                    out[0u64] = rd_f64(ext + 0u64).to_f32()
-                    out[1u64] = rd_f64(ext + 8u64).to_f32()
+                    let ext = cur.font_ext
+                    let _ = CairoCall.font_extents(fn_at(host, F_CFONTEXT), cr, ext)
+                    out[0u64] = ext.read_at(0u64).to_f32()
+                    out[1u64] = ext.read_at(1u64).to_f32()
                     out[2u64] = 0.0f32
                     out[3u64] = size_pt * 0.70f32
                     return 4u64
@@ -1359,14 +1530,13 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
                 let old = img_slot_of(host, id)
                 let slot = if old >= 0i64 { old } else { img_empty(host) }
                 if slot < 0i64 { return 0u64 }
-                let sb = S_IMG_BASE + slot.to_u64() * S_IMG_STRIDE
-                let old_data = g(host, sb + 2u64)
-                let old_surf = g(host, sb + 3u64)
-                if old_surf != 0u64 { let _ = CairoCall.surface_destroy(g(host, F_CSDESTROY), mut_at(old_surf)) }
-                if old_data != 0u64 { LinuxSys.free(mut_at(old_data)) }
-                let m = LinuxSys.malloc(need)
-                let data = m.raw()
-                if data == 0u64 { s(host, sb + 1u64, 0u64); s(host, sb + 2u64, 0u64); s(host, sb + 3u64, 0u64); s(host, sb + 4u64, 0u64); s(host, sb + 5u64, 0u64); return 0u64 }
+                let imgs = st_read(host).images
+                let slot_idx = slot.to_u64()
+                let prev = imgs.read_at(slot_idx)
+                if !prev.surf.is_null() { let _ = CairoCall.surface_destroy(fn_at(host, F_CSDESTROY), prev.surf) }
+                if !prev.data.is_null() { let _ = LinuxSys.free(prev.data) }
+                let data = LinuxSys.malloc(need)
+                if data.is_null() { imgs.write_at(slot_idx, empty_image()); return 0u64 }
                 let i = 0u64
                 while i < w * h {
                     let o = i * 4u64
@@ -1374,20 +1544,16 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
                     let gr = rgba[o + 1u64].to_u32()
                     let b = rgba[o + 2u64].to_u32()
                     let a = rgba[o + 3u64].to_u32()
-                    wr_u8(data + o + 0u64, ((b * a + 127u32) / 255u32).to_u8())
-                    wr_u8(data + o + 1u64, ((gr * a + 127u32) / 255u32).to_u8())
-                    wr_u8(data + o + 2u64, ((r * a + 127u32) / 255u32).to_u8())
-                    wr_u8(data + o + 3u64, a.to_u8())
+                    data.write_at(o + 0u64, ((b * a + 127u32) / 255u32).to_u8())
+                    data.write_at(o + 1u64, ((gr * a + 127u32) / 255u32).to_u8())
+                    data.write_at(o + 2u64, ((r * a + 127u32) / 255u32).to_u8())
+                    data.write_at(o + 3u64, a.to_u8())
                     i += 1u64
                 }
-                let surf = CairoCall.image_surface_create(g(host, F_CIMGSURF), mut_at(data), 0i32, w.to_i32(), h.to_i32(), (w * 4u64).to_i32()).raw()
-                if surf == 0u64 { LinuxSys.free(mut_at(data)); return 0u64 }
+                let surf = CairoCall.image_surface_create(fn_at(host, F_CIMGSURF), data, 0i32, w.to_i32(), h.to_i32(), (w * 4u64).to_i32())
+                if surf.is_null() { let _ = LinuxSys.free(data); return 0u64 }
                 let use_id = if id == 0u64 { img_next_id(host) } else { id }
-                s(host, sb + 1u64, use_id)
-                s(host, sb + 2u64, data)
-                s(host, sb + 3u64, surf)
-                s(host, sb + 4u64, w)
-                s(host, sb + 5u64, h)
+                imgs.write_at(slot_idx, ImageSlot { id: use_id, data, surf, w: w.to_u32(), h: h.to_u32() })
                 use_id
             }
         }
@@ -1401,16 +1567,12 @@ pub fn release_image(host: u64, id: u64) -> u64 {
                 if host == 0u64 || id == 0u64 { return 0u64 }
                 let slot = img_slot_of(host, id)
                 if slot < 0i64 { return 0u64 }
-                let sb = S_IMG_BASE + slot.to_u64() * S_IMG_STRIDE
-                let old_data = g(host, sb + 2u64)
-                let old_surf = g(host, sb + 3u64)
-                if old_surf != 0u64 { let _ = CairoCall.surface_destroy(g(host, F_CSDESTROY), mut_at(old_surf)) }
-                if old_data != 0u64 { LinuxSys.free(mut_at(old_data)) }
-                s(host, sb + 1u64, 0u64)
-                s(host, sb + 2u64, 0u64)
-                s(host, sb + 3u64, 0u64)
-                s(host, sb + 4u64, 0u64)
-                s(host, sb + 5u64, 0u64)
+                let imgs = st_read(host).images
+                let slot_idx = slot.to_u64()
+                let old = imgs.read_at(slot_idx)
+                if !old.surf.is_null() { let _ = CairoCall.surface_destroy(fn_at(host, F_CSDESTROY), old.surf) }
+                if !old.data.is_null() { let _ = LinuxSys.free(old.data) }
+                imgs.write_at(slot_idx, empty_image())
                 1u64
             }
         }
@@ -1421,10 +1583,10 @@ pub fn screenshot(host: u64, path: [u8]) -> u64 {
     provide { std.Unsafe } {
         provide { XCall, CairoCall } {
             if host == 0u64 { return 0u64 }
-            let surf = g(host, S_SURF)
-            if surf == 0u64 { return 0u64 }
+            let surf = st_read(host).surf
+            if surf.is_null() { return 0u64 }
             let p = put_cstr(host, path)
-            let rc = CairoCall.write_to_png(g(host, F_CPNG), mut_at(surf), ptr_at(p))
+            let rc = CairoCall.write_to_png(fn_at(host, F_CPNG), surf, std.ffi.Ptr.as_const(p))
             if rc == 0i32 { 1u64 } else { 0u64 }
         }
     }
