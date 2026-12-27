@@ -28,7 +28,7 @@ The repo pins its toolchain in `mise.toml`:
 mise install
 ```
 
-Tools: `github:anomalyco/blood@0.0.23`, `conda:clang@23.1.7`, and `zig@0.15.2`.
+Tools: `github:anomalyco/blood@0.0.25`, `conda:clang@23.1.7`, and `zig@0.15.2`.
 
 Packaging is self-contained inside Blood: Linux AppImage trailers, macOS/iOS bundles,
 the IPA stored ZIP, the Android binary Android XML manifest, and the APK stored ZIP
@@ -129,7 +129,7 @@ The generated app uses `standalone` Blood UI APIs and checks with `blood check` 
 ## Scope and caveats
 
 - Desktop targets produce self-contained artifacts from Blood binaries today.
-- Blood 0.0.23 is pre-alpha. `pkg/ui/android` and `pkg/ui/ios` currently ship the
+- Blood 0.0.25 is pre-alpha. `pkg/ui/android` and `pkg/ui/ios` currently ship the
   surface drivers and host adapters, but the public mobile app entry glue is still
   evolving. `build android-<arch>-apk` and `build ios-<arch>-ipa` fully package an existing Blood/native
   library or `.app`; building the mobile runtime from a desktop-only Blood project
@@ -180,7 +180,7 @@ Thirty-eight native Blood UI examples live under `examples/app`, covering every 
 | `src/linux_ffi.blood` | Embedded pure-Blood Linux WindowHost: dynamic `libX11` + `libcairo` rendering, X11 window/input loop (works under Sway/Xwayland) |
 | `src/ffi_host.blood` | Embedded stub pure-Blood WindowHost for Windows targets |
 | `src/android_ffi.blood` | Embedded pure-Blood Android WindowHost over `ANativeActivity` (framebuffer renderer, JNI text, insets, IME) |
-| `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot/x64 IR patch, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |
+| `src/mac_ffi.blood` | Embedded pure-Blood macOS WindowHost (AppKit via `@objc`/`dlopen`), Mach-O signing slot, Win32 stubs, and in-CLI `BLOOD_CC`/`zig cc` driver |
 | `src/axml.blood` | Binary Android XML manifest writer for APK packaging |
 | `src/icon.blood` | Android launcher PNG generation and `resources.arsc` writer |
 | `src/zip.blood` | Stored ZIP writer (4-byte aligned) used for IPA and APK bundles |

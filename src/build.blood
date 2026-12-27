@@ -425,7 +425,7 @@ priv fn ensure_ffi_manifest(path: str) -> () needs { std.sys.Fs } fails { Error 
     write_text(path, "${body}    ffi: Ffi { symbols: [\"*\", \"@indirect\"] }\n}\n")?
 }
 
-priv fn inject_ffi_host(main_path: str, stage: str, platform: str, empty_ll_triple: str) -> () needs { std.sys.Fs } fails { Error } {
+priv fn inject_ffi_host(main_path: str, stage: str, platform: str) -> () needs { std.sys.Fs } fails { Error } {
     let raw = read_text(main_path)?
     let pos = std.text.find(raw, "pub fn main") catch {
         std.NotFound { .. } => fail .NotFound { message: "main.blood has no `pub fn main` to wire the FFI host into: $main_path" },
@@ -448,10 +448,8 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str, empty_ll_trip
     write_text(main_path, wired)?
     make_dir_all(std.path.join(stage, "macstubs"))?
     write_text(std.path.join(stage, "macstubs/libobjc.tbd"), mac_ffi_stub_tbd())?
-    if platform == "android" {
-        write_text(std.path.join(stage, "empty.ll"), "target triple = \"${empty_ll_triple}\"\n")?
-    } else {
-        write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
+    write_text(std.path.join(stage, "empty.c"), mac_ffi_empty_c())?
+    if platform == "windows" {
         write_text(std.path.join(stage, "win_stubs.c"), ffi_win_stubs_c())?
     }
 }
@@ -459,7 +457,7 @@ priv fn inject_ffi_host(main_path: str, stage: str, platform: str, empty_ll_trip
 priv fn ensure_android_stubs(zig: str, stage: str, zig_target: str) -> () needs { std.sys.Host } fails { Error } {
     let dir = std.path.join(stage, "andstubs")
     make_dir_all(dir)?
-    let empty = std.path.join(stage, "empty.ll")
+    let empty = std.path.join(stage, "empty.c")
     for name in ["libc.so", "libandroid.so", "liblog.so", "libdl.so", "libm.so"] {
         let out = std.path.join(dir, name)
         if exists(out)? { continue }
@@ -491,10 +489,7 @@ priv fn build_cross_ffi(base: str, out_bin: str, blood_target: str, tag: str, pl
     if !exists(main_path)? {
         fail .NotFound { message: "main.blood not found for pure-FFI build: $main_path" }
     }
-    let empty_ll_triple: str = if platform == "android" {
-        if blood_target.contains("armv7") { "armv7-unknown-linux-android28" } else { "aarch64-unknown-linux-android28" }
-    } else { "" }
-    inject_ffi_host(main_path, stage, platform, empty_ll_triple)?
+    inject_ffi_host(main_path, stage, platform)?
     if platform == "android" {
         ensure_android_stubs(zig, stage, zig_target)?
     }
@@ -864,7 +859,7 @@ pub fn build_windows(cfg: Config, base: str, opts: BuildOptions) -> str needs { 
         absolute(default_artifact_path(base, resolved, "windows", arch, "exe"))?
     }
     let build_dir = std.path.join(std.path.join(base, "dist"), ".build")
-    let work_bin = std.path.join(build_dir, "${package_name(resolved.package_id, resolved.app_name)}-windows-${arch}")
+    let work_bin = std.path.join(build_dir, "${package_name(resolved.package_id, resolved.app_name)}-windows-${arch}.exe")
     let triple = if arch == "arm64" { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
     let extra: Vec<str> = ["--target", triple.clone()]
     let binary = if opts.binary.trim().len() == 0 {
