@@ -1560,9 +1560,6 @@ fn push_event(host: u64, kind: u32, mods: u32, a: i32, b: i32) needs { AndSys, s
     hset(host, S_EVENTS_LEN, n + 1u64)
 }
 
-@c_fn("bloody_android_atexit")
-pub fn atexit_stub(cb: std.ffi.Ptr<()>) -> i32 { let _ = cb; 0i32 }
-
 @c_fn("bloody_android_thread_entry")
 pub fn thread_entry(arg: std.ffi.Ptr<()>) -> std.ffi.Ptr<()> {
     let _ = arg

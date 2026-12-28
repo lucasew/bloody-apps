@@ -378,15 +378,58 @@ priv fn copy_project_files(src: str, dst: str) -> () needs { std.sys.Fs } fails 
     }
 }
 
+priv fn manifest_blood_deps(manifest: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let key = "name: \""
+    for line in manifest.lines() {
+        if !line.contains("Dep {") || !line.contains("source: .Blood") { continue }
+        let at = std.text.find(line, key) catch { std.NotFound {} => line.len() }
+        if at == line.len() { continue }
+        let rest = line[at + key.len()..line.len]
+        let len = std.text.find(rest, "\"") catch { std.NotFound {} => rest.len() }
+        out.push(rest[0u64..len].clone())
+    }
+    out
+}
+
+/// Keep only lock `ref` pins for packages the standalone stage manifest names directly.
+/// A workspace lock records refs for the union of member deps; Blood 0.0.26 refuses a
+/// standalone build whose lock pins a ref on a transitive dependency.
+priv fn lock_strip_undeclared_refs(lock: str, direct: Vec<str>) -> str {
+    let out = ""
+    let cur = ""
+    for line in lock.lines() {
+        let trimmed = line.trim()
+        if trimmed.starts_with("name: \"") {
+            let rest = trimmed[7u64..trimmed.len]
+            let len = std.text.find(rest, "\"") catch { std.NotFound {} => rest.len() }
+            cur = rest[0u64..len].clone()
+        }
+        if trimmed.starts_with("ref: ") {
+            let keep = false
+            for d in direct {
+                if d == cur { keep = true }
+            }
+            if !keep { continue }
+        }
+        std.text.push(mut out, line)
+        std.text.push(mut out, "\n")
+    }
+    out
+}
+
 priv fn stage_examples_workspace(base: str, stage: str) -> () needs { std.sys.Fs } fails { Error } {
+    let manifest = std.path.join(base, "package.blood")
+    let raw = if exists_quiet(manifest) { read_text(manifest)? } else { "" }
     let workspace_lock = std.path.join(base, "../../package.lock")
     if exists_quiet(workspace_lock) {
-        write_text(std.path.join(stage, "package.lock"), read_text(workspace_lock)?)?
+        let lock_raw = read_text(workspace_lock)?
+        if raw.len() > 0 && !raw.contains("examples_shared") {
+            lock_raw = lock_strip_undeclared_refs(lock_raw, manifest_blood_deps(raw))
+        }
+        write_text(std.path.join(stage, "package.lock"), lock_raw)?
     }
-    let manifest = std.path.join(base, "package.blood")
-    if !exists_quiet(manifest) { return }
-    let raw = read_text(manifest)?
-    if !raw.contains("examples_shared") { return }
+    if raw.len() == 0 || !raw.contains("examples_shared") { return }
     let shared = std.path.join(base, "../../shared")
     if !exists_quiet(std.path.join(shared, "package.blood")) {
         fail .NotFound { message: "examples_shared package not found next to examples/app: $shared" }

@@ -1229,7 +1229,7 @@ targets: [ x86_64-macos, arm64-macos ]
 install-name: '/usr/lib/libobjc.A.dylib'
 exports:
   - targets: [ x86_64-macos, arm64-macos ]
-    symbols: [ _objc_msgSend, _objc_getClass, _sel_registerName ]
+    symbols: [ _OBJC_EHTYPE_id, _objc_msgSend, _objc_getClass, _sel_registerName, _objc_autoreleasePoolPop, _objc_begin_catch, _objc_end_catch, _objc_release, _objc_retain ]
 ...
 "##
 }
@@ -1318,18 +1318,6 @@ priv fn zigcc_target_for(flag: str) -> str {
         return "aarch64-linux-gnu"
     }
     t.clone()
-}
-
-priv fn patch_android_ll(path: str) -> () needs { std.sys.Fs, std.sys.Stdio } {
-    let raw = try {
-        std.sys.Fs.read_text(path)?
-    } catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("bloody-apps: zig cc: failed to read Android IR"); return },
-        std.Malformed { .. } => { std.sys.Stdio.eprintln("bloody-apps: zig cc: malformed Android IR"); return },
-    }
-    if !raw.contains("@atexit") { return }
-    let fixed = std.text.replace(raw, "@atexit", "@bloody_android_atexit")
-    let _ = try { std.sys.write_text(path, fixed)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloody-apps: zig cc: failed to patch Android IR") }
 }
 
 priv fn macho_u32_at(b: Vec<u8>, off: u64) -> u32 {
@@ -1459,6 +1447,10 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             i += 1u64
             continue
         }
+        if a == "-Wl,-no_deduplicate" && (target == "x86_64-macos" || target == "aarch64-macos") {
+            i += 1u64
+            continue
+        }
         if std.text.starts_with(a, "-mcpu=") || std.text.starts_with(a, "-march=") {
             if target.contains("x86_64") {
                 let cpu = std.text.replace(a, "-march=x86-64-v", "-mcpu=x86_64_v")
@@ -1502,6 +1494,7 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if target == "x86_64-windows-gnu" || target == "aarch64-windows-gnu" {
             if std.text.starts_with(a, "-Wl,/") || std.text.starts_with(a, "-fuse-ld=") { i += 1u64; continue }
+            if a == "-Xlinker" && i + 1u64 < raw_args.len() && std.text.starts_with(raw_args[i + 1u64], "/") { i += 2u64; continue }
             if a == "-lsynchronization" || a == "-llegacy_stdio_definitions" || a == "-lucrt" || a == "-lvcruntime" || a == "-lmsvcrt" { i += 1u64; continue }
         }
         if target == "x86_64-linux-gnu" || target == "aarch64-linux-gnu" || zigcc_is_android(target) {
@@ -1529,9 +1522,6 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             link = false
         } else if std.text.ends_with(a, ".o") || std.text.ends_with(a, ".a") || std.text.starts_with(a, "@") {
             link = true
-        }
-        if target == "aarch64-linux-android" && std.text.ends_with(a, ".ll") {
-            patch_android_ll(a)
         }
         out.push(a.clone())
         i += 1u64

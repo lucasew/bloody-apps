@@ -286,6 +286,14 @@ test "regular build without binary on linux fails on missing project" {
     }
 }
 
+test "standalone stage lock drops refs for transitive-only packages" {
+    let manifest = "Package {\n    deps: [\n        Dep { name: \"ui\", source: .Blood }\n        Dep { name: \"ui.app\", source: .Blood }\n    ]\n}\n"
+    let lock = "Lock {\n  deps: [\n    LockedDep {\n      name: \"ui\"\n      ref: \"refs/tags/v0.0.26\"\n    }\n    LockedDep {\n      name: \"ui.tokens\"\n      ref: \"refs/tags/v0.0.26\"\n    }\n  ]\n}\n"
+    let filtered = lock_strip_undeclared_refs(lock, manifest_blood_deps(manifest))
+    assert filtered.contains("name: \"ui\"\n      ref: \"refs/tags/v0.0.26\"")
+    assert !filtered.contains("name: \"ui.tokens\"\n      ref: \"refs/tags/v0.0.26\"")
+}
+
 test "zip stores entries uncompressed and four-byte aligned" {
     let files: Vec<ZipEntry> = []
     files.push(ZipEntry { path: "lib/arm64-v8a/libdemo.so", body: std.bytes.of_str("ELF") })

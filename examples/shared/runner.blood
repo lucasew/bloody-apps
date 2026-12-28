@@ -4,7 +4,7 @@ namespace examples_shared
 /// Runs an animated `ui.App` with a fixed poll interval. `advance(state, dt_ns, elapsed_ns)`
 /// produces the next state on every frame; window creation, event polling, invalidate/step and
 /// present are handled here.
-pub fn run_animated<S: ui.App<Msg> + std.Copy, Msg: std.Clone + std.Storable>(
+pub fn run_animated<S: ui.App<Msg> + std.Copy + std.Storable, Msg: std.Clone + std.Storable>(
     title: str,
     w: f32,
     h: f32,
