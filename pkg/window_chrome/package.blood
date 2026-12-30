@@ -1,0 +1,8 @@
+Package {
+    name: "window_chrome"
+    version: "0.1.0"
+    ffi: Ffi {
+        symbols: ["blood_ui_set_window_chrome", "blood_ui_window_*"]
+        common: Link { c_sources: ["stub.c"] }
+    }
+}

@@ -1,0 +1,15 @@
+// Verify the service declaration compiles and links against the packaged weak
+// fallbacks when no pure-Blood WindowHost has been injected.
+namespace window_chrome
+
+test "window chrome service links through weak fallbacks" {
+    provide { WindowChrome } {
+        assert WindowChrome.minimize(0u64) == 0u64
+        assert WindowChrome.zoom(0u64) == 0u64
+        assert WindowChrome.drag_begin(0u64) == 0u64
+        assert WindowChrome.drag_step(0u64) == 0u64
+        assert WindowChrome.drag_end(0u64) == 0u64
+        assert WindowChrome.move_by(0u64, 1.0f32, 2.0f32) == 0u64
+        assert WindowChrome.set_custom_chrome(0u64, 1u64) == 0u64
+    }
+}

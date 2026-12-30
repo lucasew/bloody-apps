@@ -38,8 +38,8 @@ are all generated in-process. Android packaging does not need `aapt2`, `android.
 `build` can package every target in the host matrix from any Linux host without
 platform SDKs:
 
-- **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc. The runtime dynamically loads `libX11` + `libcairo` (no link-time requirement) and renders the full `pkg/ui` frame stream to an X11 window; it works on X11 desktops and under Sway/Wayland through Xwayland. Library lookup falls back to NixOS `NIX_LD_LIBRARY_PATH` / `nix-ld` paths when needed.
-- **macOS `amd64`/`arm64` `.app`**: pure-Blood FFI WindowHost using `@objc` + `dlopen` for AppKit, linked as Mach-O by `zig cc` (no Xcode/SDK on Linux; native macOS builds can still use the system toolchain).
+- **Linux `amd64`/`arm64` AppImage**: pure-Blood FFI host linked by `zig cc` with its bundled glibc. The runtime dynamically loads `libX11` + `libcairo` (no link-time requirement) and renders the full `pkg/ui` frame stream to an X11 window, including base/overlay layers, draw bands, frosted blur, multiple image slots, custom monospace fonts, X11 CLIPBOARD selection, and Ctrl/Super chord keysyms; it works on X11 desktops and under Sway/Wayland through Xwayland. Library lookup falls back to NixOS `NIX_LD_LIBRARY_PATH` / `nix-ld` paths when needed.
+- **macOS `amd64`/`arm64` `.app`**: pure-Blood FFI WindowHost using `@objc` + `dlopen` for AppKit, linked as Mach-O by `zig cc` (no Xcode/SDK on Linux; native macOS builds can still use the system toolchain). It wraps Objective-C entries in autorelease pools, handles live resize/EV_RESIZE/EV_QUIT, AppKit chords, CoreGraphics images/layers/frost, custom monospace fonts via CTFontCreateWithName, NSPasteboard clipboard, display-native premultiplied BGRA rendering, and custom chrome/zoom/drag/resize controls.
 - **Windows `amd64`/`arm64` `.exe`**: pure-Blood FFI host linked as PE/COFF by `zig cc` with bundled MinGW libs.
 - **Android `arm64`/`armv7` APK**: staged pure-Blood FFI cdylib plus the in-process binary Android XML manifest and stored ZIP; no NDK, `aapt2`, `zip`, or `zipalign`. `armv7` packs `lib/armeabi-v7a/`.
 - **iOS `arm64` `.app`/`.ipa`**: host-free bundle/package path; `--app PATH` also packages an existing Xcode `.app` directly.
@@ -195,3 +195,4 @@ Thirty-eight native Blood UI examples live under `examples/app`, covering every 
 | `pkg/ndarray` | Pure-Blood lazy tensor engine: shapes, broadcast, 21 ALU ops, compiled `Kernel` schedule, CPU evaluator |
 | `pkg/vulkan` | Reusable pure-Blood dynamic Vulkan compute binding |
 | `pkg/ndarray_vulkan` | Vulkan compute backend for `pkg/ndarray`: direct SPIR-V lowering and dispatcher |
+| `pkg/window_chrome` | Standard `WindowChrome` service for custom title-bar apps (enable frameless mode, minimize, zoom, move, drag); ships weak fallback symbols for plain test links |

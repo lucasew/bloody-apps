@@ -1,0 +1,18 @@
+/// Standard custom window-chrome controls exported by the bloody-apps pure-Blood
+/// WindowHosts (macOS AppKit and Linux/X11). Apps that draw their own title bar
+/// provide this service, call `set_custom_chrome(host, 1)` once after the window
+/// opens, then use `minimize`, `zoom`, and the `drag_*` calls from their header.
+namespace window_chrome
+
+pub extern service WindowChrome {
+    /// Enable (1) or disable (0) borderless custom-chrome mode (on macOS switches
+    /// to a full-size content style without native traffic lights; on X11 toggles
+    /// borderless via `_MOTIF_WM_HINTS`).
+    fn set_custom_chrome(host: u64, enabled: u64) -> u64 = "blood_ui_set_window_chrome";
+    fn minimize(host: u64) -> u64 = "blood_ui_window_minimize";
+    fn zoom(host: u64) -> u64 = "blood_ui_window_zoom";
+    fn move_by(host: u64, dx: f32, dy: f32) -> u64 = "blood_ui_window_move_by";
+    fn drag_begin(host: u64) -> u64 = "blood_ui_window_drag_begin";
+    fn drag_step(host: u64) -> u64 = "blood_ui_window_drag_step";
+    fn drag_end(host: u64) -> u64 = "blood_ui_window_drag_end";
+}

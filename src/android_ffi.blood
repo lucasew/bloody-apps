@@ -256,8 +256,8 @@ const S_IME_PEND_LEN: u64 = 39u64
 const S_IME_RESET: u64 = 40u64
 const S_DENSITY_MILLI: u64 = 41u64
 const S_USER_TOUCHED: u64 = 42u64
-const S_IMG_BASE: u64 = 43u64
-const S_IMG_SLOTS: u64 = 4u64
+const S_IMG_BASE: u64 = 120u64
+const S_IMG_SLOTS: u64 = 8u64
 const S_IMG_STRIDE: u64 = 4u64
 
 const JS_ARG: u64 = 2048u64
@@ -1751,6 +1751,11 @@ pub fn activity_on_create(activity: std.ffi.MutPtr<()>, saved_state: Option<std.
         while i < 64u64 {
             hset(host, i, 0u64)
             i += 1u64
+        }
+        let z = S_IMG_BASE
+        while z < S_IMG_BASE + S_IMG_SLOTS * S_IMG_STRIDE {
+            hset(host, z, 0u64)
+            z += 1u64
         }
         hset(host, S_ACTIVITY, activity.raw())
         hset(host, S_VISIBLE, 1u64)
