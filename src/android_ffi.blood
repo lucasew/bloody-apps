@@ -2464,7 +2464,7 @@ fn draw_run_buf(host: u64, b: [u8], clips: [ClipRect], clip_count: u64, text_byt
     }
     if !(ew > 0.0) || !(eh > 0.0) { return }
     let sub = text_bytes[byte_off..byte_off + byte_len]
-    let size_pt = (size_milli.to_f64() / 16.0).to_f32()
+    let size_pt = (size_milli.to_f64() / 64.0).to_f32()
     let bm = jni_rasterize_app(host, sub, size_pt, face.to_u64(), rs.to_f32())
     if bm.w == 0u32 || bm.alpha == 0u64 { return }
     let al = align & 3u8

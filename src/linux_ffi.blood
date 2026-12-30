@@ -1134,7 +1134,7 @@ fn draw_text(host: u64, cr: std.ffi.MutPtr<()>, b: [u8], clips: [ClipRect], clip
     let i = 0u64
     while i < n { scratch.write_at(i, sub[i]); i += 1u64 }
     scratch.write_at(n, 0u8)
-    let size_pt = (size_milli.to_f64() / 16.0)
+    let size_pt = (size_milli.to_f64() / 64.0)
     let _ = CairoCall.save(fn_at(host, F_CSAVE), cr)
     clip_rect(host, cr, ex, ey, ew, eh)
     font_for(host, cr, face, size_pt)

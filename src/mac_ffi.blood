@@ -433,7 +433,7 @@ fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f3
 }
 
 fn get_font(rs: RenderState, size_milli: u16, face: u8) -> u64 needs { MacGfx } {
-    let pt = size_milli.to_f64() / 16.0
+    let pt = size_milli.to_f64() / 64.0
     let pt = if !(pt > 0.0) || pt < 6.0 { 6.0 } else { pt }
     let kind: u32 = if face == 4u8 || face == 6u8 { 1u32 } else if face == 2u8 || face == 3u8 { 3u32 } else { 2u32 }
     opt_p(MacGfx.font_create_ui(rs.ct_font_ui, kind, pt, Option<std.ffi.Ptr<()>>.None))
