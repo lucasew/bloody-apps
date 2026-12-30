@@ -1,4 +1,4 @@
-// Pure-Blood dynamic Vulkan 1.1 compute binding.
+// Pure-Blood dynamic Vulkan compute binding (Vulkan 1.0 feature set, negotiates instance version).
 // Loads libvulkan at runtime through dlopen/dlsym; no C host, no headers, no link-time Vulkan.
 namespace vulkan
 
@@ -82,8 +82,14 @@ fn open_vk_lib(plain: std.ffi.CStr, str_name: str) -> Option<std.ffi.Ptr<()>> ne
         },
         .None => (),
     }
-    let dirs: [str; 4] = ["/run/current-system/sw/share/nix-ld/lib", "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/lib/x86_64-linux-gnu"]
-    for i in 0..4u64 {
+    let dirs: [str; 11] = [
+        "/run/current-system/sw/share/nix-ld/lib",
+        "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu",
+        "/usr/lib/arm-linux-gnueabihf", "/lib/arm-linux-gnueabihf",
+        "/usr/lib64", "/lib64", "/usr/lib", "/lib",
+    ]
+    for i in 0..11u64 {
         let n = write_str_at(m, 0u64, dirs[i], 360u64)
         m.write_at(n, 47u8)
         let j = write_str_at(m, n + 1u64, str_name, 120u64)
@@ -118,7 +124,7 @@ pub extern service VkCall {
     @indirect fn map_memory(fp: u64, device: std.ffi.Ptr<()>, memory: u64, offset: u64, size: u64, flags: u32, out: std.ffi.MutPtr<HandleCell>) -> i32;
     @indirect fn unmap_memory(fp: u64, device: std.ffi.Ptr<()>, memory: u64);
     @indirect fn destroy_buffer(fp: u64, device: std.ffi.Ptr<()>, buffer: u64, alloc: Option<std.ffi.Ptr<()>>);
-    @indirect fn create_shader_module(fp: u64, device: std.ffi.Ptr<()>, info: std.ffi.Ptr<VkShaderModuleCreateInfo>, alloc: Option<std.ffi.Ptr<()>>, out: std.ffi.MutPtr<u64>) -> i32;
+    @indirect fn create_shader_module(fp: u64, device: std.ffi.Ptr<()>, info: std.ffi.Ptr<()>, alloc: Option<std.ffi.Ptr<()>>, out: std.ffi.MutPtr<u64>) -> i32;
     @indirect fn destroy_shader_module(fp: u64, device: std.ffi.Ptr<()>, module: u64, alloc: Option<std.ffi.Ptr<()>>);
     @indirect fn create_set_layout(fp: u64, device: std.ffi.Ptr<()>, info: std.ffi.Ptr<VkDescriptorSetLayoutCreateInfo>, alloc: Option<std.ffi.Ptr<()>>, out: std.ffi.MutPtr<u64>) -> i32;
     @indirect fn destroy_set_layout(fp: u64, device: std.ffi.Ptr<()>, layout: u64, alloc: Option<std.ffi.Ptr<()>>);
@@ -146,6 +152,7 @@ pub extern service VkCall {
     @indirect fn reset_fences(fp: u64, device: std.ffi.Ptr<()>, count: u32, fences: std.ffi.Ptr<u64>) -> i32;
     @indirect fn wait_fences(fp: u64, device: std.ffi.Ptr<()>, count: u32, fences: std.ffi.Ptr<u64>, wait_all: u32, timeout: u64) -> i32;
     @indirect fn queue_submit(fp: u64, queue: std.ffi.Ptr<()>, count: u32, submits: std.ffi.Ptr<VkSubmitInfo>, fence: u64) -> i32;
+    @indirect fn enumerate_instance_version(fp: u64, out: std.ffi.MutPtr<u32>) -> i32;
 }
 
 // ---- function table slots ----
@@ -194,9 +201,14 @@ const F_DESTROY_FENCE: u64 = 41u64
 const F_RESET_FENCES: u64 = 42u64
 const F_WAIT_FENCES: u64 = 43u64
 const F_QUEUE_SUBMIT: u64 = 44u64
+const F_ENUM_VERSION: u64 = 45u64
 
 const FN_COUNT: u64 = 64u64
 const SCRATCH_BYTES: u64 = 16384u64
+
+const VK_API_VERSION_1_0: u32 = 4194304u32 // VK_MAKE_VERSION(1, 0, 0)
+const VK_API_VERSION_1_1: u32 = 4198400u32 // VK_MAKE_VERSION(1, 1, 0)
+const RUN_WAIT_TIMEOUT_NS: u64 = 5_000_000_000u64
 
 // ---- state records (Blood layout, read/written whole) ----
 @derive(Copy)
@@ -345,12 +357,23 @@ struct VkMemoryAllocateInfo {
     pub allocation_size: u64,
     pub memory_type_index: u32,
 }
+// Vulkan declares codeSize as size_t, which is pointer-width (32-bit on ARMv7/ILP32).
+// Blood rejects target-sized ints nested in @repr(C) records crossed to C, so the
+// binding selects the matching record from the target pointer width at runtime.
 @repr(C) @derive(Copy)
 struct VkShaderModuleCreateInfo {
     pub s_type: u32,
     pub p_next: std.ffi.Ptr<()>,
     pub flags: u32,
     pub code_size: u64,
+    pub p_code: std.ffi.Ptr<()>,
+}
+@repr(C) @derive(Copy)
+struct VkShaderModuleCreateInfo32 {
+    pub s_type: u32,
+    pub p_next: std.ffi.Ptr<()>,
+    pub flags: u32,
+    pub code_size: u32,
     pub p_code: std.ffi.Ptr<()>,
 }
 @repr(C) @derive(Copy)
@@ -617,6 +640,10 @@ pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsa
             let fns_mem = alloc_zeroed(FN_COUNT * std.mem.size_of<std.ffi.Ptr<()>>())
             if fns_mem.is_null() { return 0u64 }
             let fns = m_at<std.ffi.Ptr<()>>(fns_mem.raw())
+            match dyn_sym(lib, std.ffi.cstr_static("vkEnumerateInstanceVersion")) {
+                .Some(f) => fns.write_at(F_ENUM_VERSION, f),
+                .None => fns.write_at(F_ENUM_VERSION, std.ffi.Ptr.null<()>()),
+            }
             let ok = load_function(fns, lib, F_CREATE_INSTANCE, std.ffi.cstr_static("vkCreateInstance"))
                 && load_function(fns, lib, F_DESTROY_INSTANCE, std.ffi.cstr_static("vkDestroyInstance"))
                 && load_function(fns, lib, F_ENUM_PHYS, std.ffi.cstr_static("vkEnumeratePhysicalDevices"))
@@ -685,9 +712,23 @@ pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsa
                 props: props_mem,
                 memprops: memprops_mem,
             }
-            // instance
+            // instance: query the loader version instead of assuming Vulkan 1.1, and
+            // retry at 1.0 for devices whose driver only implements Vulkan 1.0.
+            put_struct(base + OFF_OPEN_COUNT, VK_API_VERSION_1_0)
+            if fn_at(st, F_ENUM_VERSION) != 0u64 {
+                let vrc = VkCall.enumerate_instance_version(fn_at(st, F_ENUM_VERSION), m_at<u32>(base + OFF_OPEN_COUNT))
+                if vrc != 0i32 { put_struct(base + OFF_OPEN_COUNT, VK_API_VERSION_1_0) }
+            }
+            let loader_version = get_struct<u32>(base + OFF_OPEN_COUNT)
             let app_name = std.ffi.cstr_static("bloody-apps")
             let eng_name = std.ffi.cstr_static("bloody")
+            let try_version = if loader_version > VK_API_VERSION_1_1 {
+                VK_API_VERSION_1_1
+            } else if loader_version < VK_API_VERSION_1_0 {
+                VK_API_VERSION_1_0
+            } else {
+                loader_version
+            }
             put_struct(base + OFF_OPEN_APP, VkApplicationInfo {
                 s_type: 0u32,
                 p_next: std.ffi.Ptr.null<()>(),
@@ -695,7 +736,7 @@ pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsa
                 application_version: 0u32,
                 p_engine_name: ptr_from(eng_name.as_ptr()),
                 engine_version: 1u32,
-                api_version: 4198400u32,
+                api_version: try_version,
             })
             put_struct(base + OFF_OPEN_ICI, VkInstanceCreateInfo {
                 s_type: 1u32,
@@ -709,7 +750,21 @@ pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsa
             })
             put_struct(base + OFF_OPEN_INST_CELL, HandleCell { raw: std.ffi.Ptr.null<()>() })
             let rc = VkCall.create_instance(fn_at(st, F_CREATE_INSTANCE), p_at<VkInstanceCreateInfo>(base + OFF_OPEN_ICI), Option<std.ffi.Ptr<()>>.None, m_at<HandleCell>(base + OFF_OPEN_INST_CELL))
-            if rc != 0i32 { return 0u64 }
+            let inst_rc = rc
+            if inst_rc != 0i32 && try_version != VK_API_VERSION_1_0 {
+                put_struct(base + OFF_OPEN_APP, VkApplicationInfo {
+                    s_type: 0u32,
+                    p_next: std.ffi.Ptr.null<()>(),
+                    p_application_name: ptr_from(app_name.as_ptr()),
+                    application_version: 0u32,
+                    p_engine_name: ptr_from(eng_name.as_ptr()),
+                    engine_version: 1u32,
+                    api_version: VK_API_VERSION_1_0,
+                })
+                put_struct(base + OFF_OPEN_INST_CELL, HandleCell { raw: std.ffi.Ptr.null<()>() })
+                inst_rc = VkCall.create_instance(fn_at(st, F_CREATE_INSTANCE), p_at<VkInstanceCreateInfo>(base + OFF_OPEN_ICI), Option<std.ffi.Ptr<()>>.None, m_at<HandleCell>(base + OFF_OPEN_INST_CELL))
+            }
+            if inst_rc != 0i32 { return 0u64 }
             let inst_cell = get_struct<HandleCell>(base + OFF_OPEN_INST_CELL)
             if inst_cell.raw.is_null() { return 0u64 }
             st.instance = inst_cell.raw
@@ -738,7 +793,7 @@ pub fn open() -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsa
                     let qi = 0u64
                     while qi < qn.to_u64() && phys.is_null() {
                         let qp = get_struct<VkQueueFamilyProperties>(base + OFF_OPEN_QPROPS + qi * prop_stride)
-                        if (qp.queue_flags & 2u32) != 0u32 && qp.queue_count > 0u32 {
+                        if (qp.queue_flags & 4u32) != 0u32 && qp.queue_count > 0u32 {
                             phys = cand
                             family = qi.to_u32()
                         }
@@ -959,8 +1014,8 @@ pub fn buffer_free(buf: u64) needs { std.Unsafe, VkSys, VkCall } {    provide { 
 const OFF_SH_CI: u64 = 0u64
 const OFF_SH_OUT: u64 = 64u64
 const OFF_SH_BINDS: u64 = 1024u64
-const OFF_SH_SLPTR: u64 = 1200u64
-const OFF_SH_PR: u64 = 1216u64
+const OFF_SH_SLPTR: u64 = 1280u64
+const OFF_SH_PR: u64 = 1296u64
 const OFF_SH_DSIZE: u64 = 1800u64
 
 pub fn shader_new(dev: u64, code: [u32], bindings: u64, push_bytes: u64) -> u64 needs { std.Unsafe, VkSys, VkCall } {    provide { std.Unsafe } {
@@ -979,15 +1034,25 @@ pub fn shader_new(dev: u64, code: [u32], bindings: u64, push_bytes: u64) -> u64 
                 code_words.write_at(i, code[i])
                 i += 1u64
             }
-            put_struct(base + OFF_SH_CI, VkShaderModuleCreateInfo {
-                s_type: 16u32,
-                p_next: std.ffi.Ptr.null<()>(),
-                flags: 0u32,
-                code_size: code_bytes,
-                p_code: ptr_from(code_mem.raw()),
-            })
+            if std.mem.size_of<std.ffi.Ptr<()>>() == 4u64 {
+                put_struct(base + OFF_SH_CI, VkShaderModuleCreateInfo32 {
+                    s_type: 16u32,
+                    p_next: std.ffi.Ptr.null<()>(),
+                    flags: 0u32,
+                    code_size: code_bytes.to_u32(),
+                    p_code: ptr_from(code_mem.raw()),
+                })
+            } else {
+                put_struct(base + OFF_SH_CI, VkShaderModuleCreateInfo {
+                    s_type: 16u32,
+                    p_next: std.ffi.Ptr.null<()>(),
+                    flags: 0u32,
+                    code_size: code_bytes,
+                    p_code: ptr_from(code_mem.raw()),
+                })
+            }
             put_struct(base + OFF_SH_OUT, 0u64)
-            let rc = VkCall.create_shader_module(fn_at(st, F_CREATE_SHADER_MODULE), st.device, p_at<VkShaderModuleCreateInfo>(base + OFF_SH_CI), Option<std.ffi.Ptr<()>>.None, m_at<u64>(base + OFF_SH_OUT))
+            let rc = VkCall.create_shader_module(fn_at(st, F_CREATE_SHADER_MODULE), st.device, ptr_from(base + OFF_SH_CI), Option<std.ffi.Ptr<()>>.None, m_at<u64>(base + OFF_SH_OUT))
             VkSys.free(code_mem)
             if rc != 0i32 { return 0u64 }
             let module = get_struct<u64>(base + OFF_SH_OUT)
@@ -1234,7 +1299,7 @@ pub fn run(dev: u64, sh: u64, buffers: [u64], push: [u8], gx: u64, gy: u64, gz: 
             let rc = VkCall.queue_submit(fn_at(st, F_QUEUE_SUBMIT), st.queue, 1u32, p_at<VkSubmitInfo>(base + OFF_RUN_SUBMIT), st.fence)
             if rc != 0i32 { return false }
             put_struct(base + OFF_RUN_FENCES, st.fence)
-            let wrc = VkCall.wait_fences(fn_at(st, F_WAIT_FENCES), st.device, 1u32, p_at<u64>(base + OFF_RUN_FENCES), 1u32, 0xFFFFFFFFFFFFFFFFu64)
+            let wrc = VkCall.wait_fences(fn_at(st, F_WAIT_FENCES), st.device, 1u32, p_at<u64>(base + OFF_RUN_FENCES), 1u32, RUN_WAIT_TIMEOUT_NS)
             if wrc != 0i32 { return false }
             let rrc = VkCall.reset_fences(fn_at(st, F_RESET_FENCES), st.device, 1u32, p_at<u64>(base + OFF_RUN_FENCES))
             rrc == 0i32

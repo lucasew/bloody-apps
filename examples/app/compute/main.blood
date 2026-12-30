@@ -101,6 +101,15 @@ fn fallback_loop(mut sh: ui.Window) -> u8 needs { ui.WindowHost } {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 16u64)
             sh.poll_inputs(80u64, mut into, mut w, mut st, text)
         }
+        if !open { break }
+        // Keep presenting even in fallback: on Android the native window may only
+        // appear after the first frame, so redraw after resize/redraw events instead
+        // of leaving the screen permanently black.
+        w.invalidate()
+        let kind = w.step(st, mut sh, text)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
     }
     0u8
 }

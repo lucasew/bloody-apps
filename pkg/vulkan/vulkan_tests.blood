@@ -1,0 +1,12 @@
+namespace vulkan
+
+test "vulkan C record layouts match host pointer width" {
+    // Host CI is 64-bit; the 32-bit ARMv7 record is selected at runtime via
+    // std.mem.size_of<std.ffi.Ptr<()>>() in shader_new.
+    if std.mem.size_of<std.ffi.Ptr<()>>() == 8u64 {
+        assert std.mem.size_of<VkShaderModuleCreateInfo>() == 40u64
+        assert std.mem.size_of<VkShaderModuleCreateInfo32>() == 32u64
+    }
+    assert VK_API_VERSION_1_0 == 4194304u32
+    assert VK_API_VERSION_1_1 == 4198400u32
+}
