@@ -171,7 +171,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 } else if line.len == 0u64 {
                     " "
                 } else {
-                    line
+                    line.clone()
                 }
                 v.row("row-${line_no}", ui.Box {
                     gap: 8.0
