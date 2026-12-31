@@ -2045,7 +2045,7 @@ pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 {
                 if arr is .Some(a) {
                     let arrp = a
                     let n = MacGfx.array_count(rs.cf_array_count, arrp)
-                    if n > 0 {
+                    if n > std.ffi.CLong.from_i64(0i64) {
                         let desc = MacGfx.array_get(rs.cf_array_get, arrp, std.ffi.CLong.from_i64(0i64))
                         if desc is .Some(d) {
                             let slot = st.font_buf + 128u64 + face * 8u64
