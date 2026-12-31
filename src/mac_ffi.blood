@@ -112,6 +112,7 @@ pub struct HostState {
     pub events_len: u32,
     pub render: u64,
     pub font_buf: u64,
+    pub gpu: u64,
     pub images: [ImageSlot; 256],
     pub events: [HostEvent; 256],
 }
@@ -142,6 +143,7 @@ pub extern service AppKit {
     @objc("activateIgnoringOtherApps:") fn activate_ignoring(app: ObjcId, flag: bool);
     @objc("alloc") fn alloc(cls: ObjcId) -> ObjcId;
     @objc("distantPast") fn distant_past(cls: ObjcId) -> ObjcId;
+    @objc("dateWithTimeIntervalSinceNow:") fn date_since_now(cls: ObjcId, secs: f64) -> ObjcId;
     @objc("stringWithUTF8String:") fn nsstring(cls: ObjcId, s: std.ffi.CStr) -> ObjcId;
     @objc("setTitle:") fn set_title(win: ObjcId, title: ObjcId);
     @objc("sRGBColorSpace") fn srgb_color_space(cls: ObjcId) -> ObjcId;
@@ -315,7 +317,7 @@ pub extern service MacGfx {
     @indirect fn font_create_ui(fp: u64, kind: u32, size: f64, lang: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn font_create_name(fp: u64, name: std.ffi.Ptr<()>, size: f64, matrix: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn font_create_desc(fp: u64, desc: std.ffi.Ptr<()>, size: f64, matrix: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
-    @indirect fn url_from_path(fp: u64, bytes: std.ffi.Ptr<u8>, len: std.ffi.CLong, is_dir: bool) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn url_from_path(fp: u64, alloc: Option<std.ffi.Ptr<()>>, bytes: std.ffi.Ptr<u8>, len: std.ffi.CLong, is_dir: bool) -> Option<std.ffi.Ptr<()>>;
     @indirect fn fonts_from_url(fp: u64, url: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn array_count(fp: u64, arr: std.ffi.Ptr<()>) -> std.ffi.CLong;
     @indirect fn array_get(fp: u64, arr: std.ffi.Ptr<()>, idx: std.ffi.CLong) -> Option<std.ffi.Ptr<()>>;
@@ -338,6 +340,19 @@ pub extern service MacGfx {
     @indirect fn draw_image(fp: u64, ctx: std.ffi.Ptr<()>, move rect: NsRect, image: std.ffi.Ptr<()>);
     @indirect fn set_alpha(fp: u64, ctx: std.ffi.Ptr<()>, a: f64);
     @indirect fn set_interp(fp: u64, ctx: std.ffi.Ptr<()>, quality: u32);
+}
+
+pub extern service MacGpu {
+    fn create(view: u64, w: u32, h: u32, scale: f32, font_buf: u64) -> u64 = "bym_mac_gpu_create";
+    fn destroy(gpu: u64) = "bym_mac_gpu_destroy";
+    fn resize(gpu: u64, w: u32, h: u32, scale: f32) = "bym_mac_gpu_resize";
+    fn present(gpu: u64, quads: [QuadInst], tris: [TriInst], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [ImageInst], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 = "bym_mac_gpu_present";
+    fn image(gpu: u64, id: u64, rgba: [u8], w: u64, h: u64) = "bym_mac_gpu_image";
+    fn image_release(gpu: u64, id: u64) = "bym_mac_gpu_image_release";
+    fn watch_fd(gpu: u64, fd: i32, kind: u32) -> u64 = "bym_mac_gpu_watch_fd";
+    fn rearm_fd(watch: u64) -> u64 = "bym_mac_gpu_rearm_fd";
+    fn unwatch_fd(watch: u64) -> u64 = "bym_mac_gpu_unwatch_fd";
+    fn take_wake(gpu: u64) -> u64 = "bym_mac_gpu_take_wake";
 }
 
 fn cmalloc(n: u64) -> std.ffi.MutPtr<u8> needs { CLib } {
@@ -1628,6 +1643,7 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
         events_len: 0u32
         render: 0u64
         font_buf: font_buf.raw()
+        gpu: 0u64
         images: [slot0; 256]
         events: [zero; 256]
     }
@@ -1636,7 +1652,7 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
 }
 
 @c_fn("blood_ui_capabilities")
-pub fn capabilities() -> u64 { 0u64 }
+pub fn capabilities() -> u64 { 1u64 }
 
 @c_fn("blood_ui_now_ns")
 pub fn now_ns() -> u64 { provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
@@ -1644,7 +1660,7 @@ pub fn now_ns() -> u64 { provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
 @c_fn("blood_ui_open")
 pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { std.mem.Arena, CLib, AppKit, RawObjc, MacGfx } {
+    provide { std.mem.Arena, CLib, AppKit, RawObjc, MacGfx, MacGpu } {
         let _ = kind
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
@@ -1660,12 +1676,10 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         let win = ObjcId { raw: win_raw }
         let tc = std.ffi.CStr.from_bytes(title) catch { std.Malformed { .. } => std.ffi.cstr_static("App") }
         AppKit.set_title(win, AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), tc))
-        let view_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSImageView")))
+        let view_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSView")))
         let view_raw = opt_p(RawObjc.rect_u64(msg_send, pv(view_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithFrame:"))), 0.0, 0.0, wf, hf))
         let view = ObjcId { raw: view_raw }
         AppKit.set_content_view(win, view)
-        AppKit.set_image_scaling(view, 2u64)
-        AppKit.set_image_alignment(view, 2u64)
         let srgb = AppKit.srgb_color_space(CLib.get_class(std.ffi.cstr_static("NSColorSpace")))
         if srgb.raw != 0u64 { AppKit.set_color_space(win, srgb) }
         let bgc = AppKit.color_red(CLib.get_class(std.ffi.cstr_static("NSColor")), 15.0 / 255.0, 17.0 / 255.0, 21.0 / 255.0, 1.0)
@@ -1678,6 +1692,7 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         st.width = wf
         st.height = hf
         st.render = init_render(view.raw, w, h)
+        st.gpu = MacGpu.create(view.raw, w.to_u32(), h.to_u32(), 2.0f32, st.font_buf)
         sp.write(st)
         sp.raw()
     }
@@ -1687,13 +1702,15 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
 @c_fn("blood_ui_close")
 pub fn close_win(host: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx } {
+    provide { CLib, AppKit, MacGfx, MacGpu } {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         if st.closed == 0u32 {
+            if st.gpu != 0u64 { MacGpu.destroy(st.gpu) }
+            st.gpu = 0u64
             AppKit.close(st.window)
             if st.render != 0u64 { destroy_render(st.render) }
             st.render = 0u64
@@ -2055,7 +2072,7 @@ fn view_bounds_size(rs: RenderState, view: u64) -> NsSize needs { std.Unsafe, CL
     NsSize { w: rect.w, h: rect.h }
 }
 
-fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit, MacGfx, RawObjc } {
+fn pump_events(host: u64, wait_ms: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit, MacGfx, RawObjc, MacGpu } {
     {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
@@ -2063,12 +2080,20 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         let app = AppKit.shared_app(CLib.get_class(std.ffi.cstr_static("NSApplication")))
-        let date = AppKit.distant_past(CLib.get_class(std.ffi.cstr_static("NSDate")))
         let mode = AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), std.ffi.cstr_static("kCFRunLoopDefaultMode"))
         let total = 0u64
+        let waited = false
         loop {
+            let dcls = CLib.get_class(std.ffi.cstr_static("NSDate"))
+            let date = if waited || wait_ms == 0u64 {
+                AppKit.distant_past(dcls)
+            } else {
+                let cap = if wait_ms > 60000u64 { 60000u64 } else { wait_ms }
+                AppKit.date_since_now(dcls, cap.to_f64() / 1000.0)
+            }
             let ev_raw = AppKit.next_event(app, 0xFFFFFFFFFFFFFFFFu64, date, mode, true)
             if ev_raw == 0u64 { break }
+            waited = true
             let ev = ObjcId { raw: ev_raw }
             let t = AppKit.ev_type(ev)
             if t == 1u64 && st.custom_chrome {
@@ -2202,7 +2227,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                 }
             }
             let skip_mouse = st.custom_chrome && (t == 1u64 || t == 2u64 || t == 5u64 || t == 6u64 || t == 22u64)
-            if !(t == 10u64 || t == 11u64) && !skip_mouse && !resize_event {
+            if !(t == 10u64 || t == 11u64 || t == 15u64) && !skip_mouse && !resize_event {
                 AppKit.send_event(app, ev)
             }
         }
@@ -2285,6 +2310,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                     if next_rs.ctx != 0u64 {
                         destroy_render(st.render)
                         st.render = next_render
+                        if st.gpu != 0u64 { MacGpu.resize(st.gpu, nw.to_u32(), nh.to_u32(), 2.0f32) }
                         st.width = nw.to_f64()
                         st.height = nh.to_f64()
                         st.events[st.events_len.to_u64()] = HostEvent { kind: 2u32, mods: 0u32, a: (nw * 16u64).to_i32(), b: (nh * 16u64).to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
@@ -2296,6 +2322,17 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                 }
             }
         }
+        if st.gpu != 0u64 {
+            while st.events_len < 256u32 {
+                let packed = MacGpu.take_wake(st.gpu)
+                if packed == 0u64 { break }
+                let kind = (packed >> 32u64).to_u32()
+                let fd = (packed & 0xFFFFFFFFu64).to_i32()
+                st.events[st.events_len.to_u64()] = HostEvent { kind, mods: 0u32, a: fd, b: 0i32, t_ns: CLib.clock_gettime_nsec_np(6u32) }
+                st.events_len += 1u32
+                total += 1u64
+            }
+        }
         sp.write(st)
         total
     }
@@ -2304,9 +2341,9 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
 @c_fn("blood_ui_poll")
 pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx, std.mem.Arena, RawObjc } {
+    provide { CLib, AppKit, MacGfx, std.mem.Arena, RawObjc, MacGpu } {
         if host == 0u64 { return 0u64 }
-        let _ = pump_events(host)
+        let _ = pump_events(host, wait_ms)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         let total: u64 = st.events_len.to_u64()
@@ -2322,10 +2359,6 @@ pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
             ri += 1u64
         }
         st.events_len = remain.to_u32()
-        if n == 0u64 && wait_ms > 0u64 {
-            let us = if wait_ms > 10u64 { 10000u32 } else { (wait_ms * 1000u64).to_u32() }
-            let _ = CLib.usleep(us)
-        }
         sp.write(st)
         n
     }
@@ -2348,14 +2381,18 @@ pub fn wait_ms(wait_ms: u64) {
 
 @c_fn("blood_ui_present_frame")
 pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [ImageInst], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
-    let _ = (tris, icons, strokes, flags, sidebar_w_milli)
+    let _ = icons
     provide { std.Unsafe } {
-    provide { MacGfx, CLib } {
+    provide { MacGfx, CLib, MacGpu } {
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
+        if st.gpu != 0u64 {
+            let ok = MacGpu.present(st.gpu, quads, tris, runs, text_bytes, strokes, images, clips, flags, sidebar_w_milli)
+            if ok != 0u64 { return 1u64 }
+        }
         if st.render == 0u64 { return 0u64 }
         let rs = RenderState { font_buf: st.font_buf, ..read_render(st.render) }
         if rs.ctx != 0u64 && rs.cg_bitmap_data != 0u64 && rs.cg_bitmap_bpr != 0u64 {
@@ -2389,7 +2426,7 @@ pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 {
                 buf.write_at(i, spec[i])
                 i += 1u64
             }
-            let url = MacGfx.url_from_path(rs.cf_url_path, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(spec.len.to_i64()), false)
+            let url = MacGfx.url_from_path(rs.cf_url_path, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(spec.len.to_i64()), false)
             CLib.free(buf)
             if url is .Some(u) {
                 let urlp = u
@@ -2522,7 +2559,7 @@ pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
 }
 @c_fn("blood_ui_image")
 pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
-    provide { std.Unsafe, CLib, MacGfx } {
+    provide { std.Unsafe, CLib, MacGfx, MacGpu } {
         if host == 0u64 || w == 0u64 || h == 0u64 || w > 8192u64 || h > 8192u64 { return id }
         let need = w * h * 4u64
         if rgba.len < need { return id }
@@ -2569,6 +2606,7 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
             0u64
         }
         let use_id = if id != 0u64 { id } else { max_img_id(st.images) + 1u64 }
+        if st.gpu != 0u64 { MacGpu.image(st.gpu, use_id, rgba, w, h) }
         st.images[slot_ix] = ImageSlot { id: use_id, data: data.raw(), w, h, cg: cgimg }
         sp.write(st)
         use_id
@@ -2576,10 +2614,11 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
 }
 @c_fn("blood_ui_image_release")
 pub fn release_image(host: u64, id: u64) -> u64 {
-    provide { std.Unsafe, CLib, MacGfx } {
+    provide { std.Unsafe, CLib, MacGfx, MacGpu } {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
+        if st.gpu != 0u64 { MacGpu.image_release(st.gpu, id) }
         let rs = if st.render != 0u64 { read_render(st.render) } else { RenderState {} }
         let ix = find_img_index(st.images, id)
         if ix < 0i64 { return 0u64 }
@@ -2665,11 +2704,19 @@ pub fn ime_preedit(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u64 
 @c_fn("blood_ui_ime_commit")
 pub fn ime_commit(host: u64, mut out: [u8]) -> u64 { let _ = (host, out); 0u64 }
 @c_fn("blood_ui_watch_fd")
-pub fn watch_fd(host: u64, fd: i32, event_kind: u32) -> u64 { let _ = (host, fd, event_kind); 0u64 }
+pub fn watch_fd(host: u64, fd: i32, event_kind: u32) -> u64 {
+    provide { std.Unsafe, MacGpu } {
+        if host == 0u64 || fd < 0i32 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        if st.gpu == 0u64 || st.closed != 0u32 { return 0u64 }
+        MacGpu.watch_fd(st.gpu, fd, event_kind)
+    }
+}
 @c_fn("blood_ui_rearm_fd")
-pub fn rearm_fd(watch: u64) -> u64 { let _ = watch; 0u64 }
+pub fn rearm_fd(watch: u64) -> u64 { provide { MacGpu } { MacGpu.rearm_fd(watch) } }
 @c_fn("blood_ui_unwatch_fd")
-pub fn unwatch_fd(watch: u64) -> u64 { let _ = watch; 0u64 }
+pub fn unwatch_fd(watch: u64) -> u64 { provide { MacGpu } { MacGpu.unwatch_fd(watch) } }
 @c_fn("blood_ui_font_features")
 pub fn font_features(host: u64, face: u64, features: [u8]) -> u64 { let _ = (host, face, features); 0u64 }
 
@@ -2949,7 +2996,13 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         }
         if zigcc_is_skipped_source(a) {
             orig = a.clone()
-            out.push("${stage}/empty.c")
+            if std.text.ends_with(a, "metal_mac.m") && (target == "x86_64-macos" || target == "aarch64-macos") {
+                out.push("${stage}/mac_gpu.c")
+                let dir = std.path.parent(a) ?? ""
+                if dir.len > 0u64 { out.push("-I${dir}") }
+            } else {
+                out.push("${stage}/empty.c")
+            }
             i += 1u64
             continue
         }
@@ -3042,7 +3095,8 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             },
         }
         if raw.len() > 0u64 {
-            let fixed = std.text.replace(raw, "${stage}/empty.c", orig)
+            let fixed = std.text.replace(raw, "${stage}/mac_gpu.c", orig)
+            let fixed = std.text.replace(fixed, "${stage}/empty.c", orig)
             let _ = try {
                 std.sys.write_text(mf, fixed)?
             } catch {
