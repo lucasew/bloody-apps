@@ -2520,8 +2520,6 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
     let stage = std.sys.Env.var("BLOODY_APPS_FFI_ROOT") ?? "."
     let raw_args = std.os.args()
     let out: Vec<str> = []
-    let frameworks: Vec<str> = []
-    let fdirs: Vec<str> = []
     let link = false
     let mf = ""
     let orig = ""
@@ -2535,13 +2533,10 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             i += 1u64
             continue
         }
-        if a == "-framework" && i + 1u64 < raw_args.len() {
-            frameworks.push(raw_args[i + 1u64].clone())
-            i += 2u64
-            continue
-        }
-        if a == "-F" && i + 1u64 < raw_args.len() {
-            fdirs.push(raw_args[i + 1u64].clone())
+        // The pure-Blood macOS host dlopens AppKit/CoreGraphics/CoreText/
+        // CoreFoundation at runtime; never link framework aggregates during
+        // cross builds (they are not available on Linux hosts).
+        if a == "-framework" || a == "-F" {
             i += 2u64
             continue
         }
@@ -2552,7 +2547,6 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             continue
         }
         if std.text.starts_with(a, "-F") {
-            fdirs.push(a[2u64..a.len()].clone())
             i += 1u64
             continue
         }
@@ -2641,16 +2635,6 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
     }
     if link {
         if target == "x86_64-macos" || target == "aarch64-macos" {
-            out.push("-F")
-            out.push("${stage}/macstubs/frameworks")
-            for dir in fdirs {
-                out.push("-F")
-                out.push(dir.clone())
-            }
-            for fw in frameworks {
-                out.push("-framework")
-                out.push(fw.clone())
-            }
             out.push("-L${stage}/macstubs")
             out.push("-lobjc")
         }
