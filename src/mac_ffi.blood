@@ -2039,17 +2039,17 @@ pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 {
             let url = MacGfx.url_from_path(rs.cf_url_path, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(spec.len.to_i64()), false)
             CLib.free(buf)
             if url is .Some(u) {
-                let urlp = u.value
+                let urlp = u
                 let arr = MacGfx.fonts_from_url(rs.ct_fonts_url, urlp)
                 MacGfx.cf_release(rs.cf_release, urlp)
                 if arr is .Some(a) {
-                    let arrp = a.value
+                    let arrp = a
                     let n = MacGfx.array_count(rs.cf_array_count, arrp)
                     if n > 0 {
                         let desc = MacGfx.array_get(rs.cf_array_get, arrp, std.ffi.CLong.from_i64(0i64))
                         if desc is .Some(d) {
                             let slot = st.font_buf + 128u64 + face * 8u64
-                            m_at<u64>(slot).write(d.value.raw())
+                            m_at<u64>(slot).write(d.raw())
                         }
                     }
                 }
