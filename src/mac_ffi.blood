@@ -18,6 +18,12 @@ fn objc_zero() -> ObjcId { ObjcId { raw: 0u64 } }
 @repr(C) @derive(Copy)
 struct PtrCell { pub raw: std.ffi.Ptr<()> }
 
+@repr(C) @derive(Copy)
+struct FontCacheEntry { pub key: u64, pub font: u64 }
+
+@repr(C) @derive(Copy)
+struct LineCacheEntry { pub hash: u64, pub font_key: u64, pub len: u64, pub bytes: u64, pub line: u64 }
+
 fn p_at<T>(addr: u64) -> std.ffi.Ptr<T> needs { std.Unsafe } { std.ffi.Ptr.from_raw(addr) }
 fn m_at<T>(addr: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(addr) }
 fn pv(v: u64) -> std.ffi.Ptr<()> needs { std.Unsafe } { std.ffi.Ptr.from_raw<()>(v) }
@@ -107,7 +113,7 @@ pub struct HostState {
     pub render: u64,
     pub font_buf: u64,
     pub images: [ImageSlot; 256],
-    pub events: [HostEvent; 8],
+    pub events: [HostEvent; 256],
 }
 
 pub extern service CLib {
@@ -122,6 +128,8 @@ pub extern service CLib {
     fn clock_gettime_nsec_np(clk: u32) -> u64 = "clock_gettime_nsec_np";
     fn autorelease_pool_push() -> std.ffi.Ptr<()> = "objc_autoreleasePoolPush";
     fn autorelease_pool_pop(token: std.ffi.Ptr<()>) = "objc_autoreleasePoolPop";
+    fn memset_pattern16(dst: std.ffi.MutPtr<u8>, pattern: std.ffi.Ptr<u8>, len: std.ffi.CSize) = "memset_pattern16";
+    fn memcpy(dst: std.ffi.MutPtr<u8>, src: std.ffi.Ptr<u8>, len: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "memcpy";
 }
 
 pub extern service AppKit {
@@ -198,6 +206,14 @@ pub struct RenderState {
     pub keys_scratch: u64 = 0u64
     pub vals_scratch: u64 = 0u64
     pub bounds_scratch: u64 = 0u64
+    pub font_cache: u64 = 0u64
+    pub line_cache: u64 = 0u64
+    pub data: u64 = 0u64
+    pub stride: u64 = 0u64
+    pub pat_scratch: u64 = 0u64
+    pub fill_template: u64 = 0u64
+    pub key_ctx_attr: u64 = 0u64
+    pub bool_true: u64 = 0u64
     pub f_msg: u64 = 0u64
     pub cls_nsimage: u64 = 0u64
     pub sel_alloc: u64 = 0u64
@@ -219,6 +235,10 @@ pub struct RenderState {
     pub cg_color_space_name: u64 = 0u64
     pub cg_space_srgb: u64 = 0u64
     pub cg_bitmap_ctx_create: u64 = 0u64
+    pub cg_bitmap_data: u64 = 0u64
+    pub cg_bitmap_bpr: u64 = 0u64
+    pub cg_set_fill_color: u64 = 0u64
+    pub cg_eo_fill_path: u64 = 0u64
     pub cg_main_display_id: u64 = 0u64
     pub cg_display_copy_space: u64 = 0u64
     pub cg_scale_ctm: u64 = 0u64
@@ -269,6 +289,10 @@ pub extern service MacGfx {
     @indirect fn main_display_id(fp: u64) -> u32;
     @indirect fn display_copy_color_space(fp: u64, display: u32) -> Option<std.ffi.Ptr<()>>;
     @indirect fn bitmap_ctx_create(fp: u64, data: Option<std.ffi.MutPtr<()>>, w: std.ffi.CSize, h: std.ffi.CSize, bpc: std.ffi.CSize, bpr: std.ffi.CSize, space: std.ffi.Ptr<()>, info: u32) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn bitmap_data(fp: u64, ctx: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn bitmap_bytes_per_row(fp: u64, ctx: std.ffi.Ptr<()>) -> u64;
+    @indirect fn set_fill_color(fp: u64, ctx: std.ffi.Ptr<()>, color: std.ffi.Ptr<()>);
+    @indirect fn eo_fill_path(fp: u64, ctx: std.ffi.Ptr<()>);
     @indirect fn scale_ctm(fp: u64, ctx: std.ffi.Ptr<()>, sx: f64, sy: f64);
     @indirect fn save_gstate(fp: u64, ctx: std.ffi.Ptr<()>);
     @indirect fn restore_gstate(fp: u64, ctx: std.ffi.Ptr<()>);
@@ -377,6 +401,8 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.sel_get_value = sel_tok(std.ffi.cstr_static("getValue:size:"))
     rs.key_font_attr = dlsym_var_u64(lib_ct, std.ffi.cstr_static("kCTFontAttributeName"))
     rs.key_fg_attr = dlsym_var_u64(lib_ct, std.ffi.cstr_static("kCTForegroundColorAttributeName"))
+    rs.key_ctx_attr = dlsym_var_u64(lib_ct, std.ffi.cstr_static("kCTForegroundColorFromContextAttributeName"))
+    rs.bool_true = dlsym_var_u64(lib_cf, std.ffi.cstr_static("kCFBooleanTrue"))
     rs.cb_key = dlsym_tok(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryKeyCallBacks"))
     rs.cb_val = dlsym_tok(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryValueCallBacks"))
     rs.cg_bitmap_image = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreateImage"))
@@ -384,6 +410,10 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.cg_color_space_name = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorSpaceCreateWithName"))
     rs.cg_space_srgb = dlsym_var_u64(lib_cg, std.ffi.cstr_static("kCGColorSpaceSRGB"))
     rs.cg_bitmap_ctx_create = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreate"))
+    rs.cg_bitmap_data = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextGetData"))
+    rs.cg_bitmap_bpr = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextGetBytesPerRow"))
+    rs.cg_set_fill_color = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSetFillColorWithColor"))
+    rs.cg_eo_fill_path = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextEOFillPath"))
     rs.cg_main_display_id = dlsym_tok(lib_cg, std.ffi.cstr_static("CGMainDisplayID"))
     rs.cg_display_copy_space = dlsym_tok(lib_cg, std.ffi.cstr_static("CGDisplayCopyColorSpace"))
     rs.cg_scale_ctm = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextScaleCTM"))
@@ -429,6 +459,7 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
        rs.cf_dict_create == 0u64 || rs.cf_attr_str_create == 0u64 || rs.cf_release == 0u64 ||
        rs.ct_font_ui == 0u64 || rs.ct_line_create == 0u64 || rs.ct_line_width == 0u64 ||
        rs.ct_line_draw == 0u64 || rs.key_font_attr == 0u64 || rs.key_fg_attr == 0u64 ||
+       rs.key_ctx_attr == 0u64 || rs.bool_true == 0u64 || rs.cg_bitmap_data == 0u64 || rs.cg_bitmap_bpr == 0u64 || rs.cg_set_fill_color == 0u64 || rs.cg_eo_fill_path == 0u64 ||
        rs.cb_key == 0u64 || rs.cb_val == 0u64 {
         return rs
     }
@@ -436,9 +467,30 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     let keys_scratch = cmalloc(16u64)
     let vals_scratch = cmalloc(16u64)
     let bounds_scratch = cmalloc(32u64)
-    if color_scratch.raw() == 0u64 || keys_scratch.raw() == 0u64 || vals_scratch.raw() == 0u64 || bounds_scratch.raw() == 0u64 {
+    let font_cache = cmalloc(256u64)
+    let line_cache = cmalloc(40960u64)
+    let pat_scratch = cmalloc(16u64)
+    if color_scratch.raw() == 0u64 || keys_scratch.raw() == 0u64 || vals_scratch.raw() == 0u64 || bounds_scratch.raw() == 0u64 || font_cache.raw() == 0u64 || line_cache.raw() == 0u64 || pat_scratch.raw() == 0u64 {
         return rs
     }
+    let fci = 0u64
+    while fci < 16u64 {
+        m_at<FontCacheEntry>(font_cache.raw() + fci * 16u64).write(FontCacheEntry { key: 0u64, font: 0u64 })
+        fci += 1u64
+    }
+    let lci = 0u64
+    while lci < 40960u64 {
+        m_at<u8>(line_cache.raw() + lci).write(0u8)
+        lci += 1u64
+    }
+    let psi = 0u64
+    while psi < 16u64 {
+        m_at<u8>(pat_scratch.raw() + psi).write(0u8)
+        psi += 1u64
+    }
+    rs.font_cache = font_cache.raw()
+    rs.line_cache = line_cache.raw()
+    rs.pat_scratch = pat_scratch.raw()
     rs.color_scratch = color_scratch.raw()
     rs.keys_scratch = keys_scratch.raw()
     rs.vals_scratch = vals_scratch.raw()
@@ -465,6 +517,11 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
         }
     }
     if rs.ctx == 0u64 { return rs }
+    rs.stride = MacGfx.bitmap_bytes_per_row(rs.cg_bitmap_bpr, pv(rs.ctx))
+    if rs.stride == 0u64 { rs.stride = pw * 4u64 }
+    rs.data = opt_p(MacGfx.bitmap_data(rs.cg_bitmap_data, pv(rs.ctx)))
+    let fill_template = cmalloc(rs.stride)
+    if fill_template.raw() != 0u64 { rs.fill_template = fill_template.raw() }
     MacGfx.scale_ctm(rs.cg_scale_ctm, pv(rs.ctx), 2.0, 2.0)
     rs
 }
@@ -490,6 +547,27 @@ fn destroy_render(render: u64) needs { std.Unsafe, CLib, MacGfx } {
         if rs.ctx != 0u64 { MacGfx.cf_release(rs.cf_release, pv(rs.ctx)) }
         if rs.space != 0u64 { MacGfx.cf_release(rs.cf_release, pv(rs.space)) }
     }
+    if rs.cf_release != 0u64 && rs.font_cache != 0u64 {
+        let fci = 0u64
+        while fci < 16u64 {
+            let fce = m_at<FontCacheEntry>(rs.font_cache + fci * 16u64).read()
+            if fce.font != 0u64 { MacGfx.cf_release(rs.cf_release, pv(fce.font)) }
+            fci += 1u64
+        }
+    }
+    if rs.line_cache != 0u64 {
+        let lci = 0u64
+        while lci < 1024u64 {
+            let lce = m_at<LineCacheEntry>(rs.line_cache + lci * 40u64).read()
+            if lce.line != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(lce.line)) }
+            if lce.bytes != 0u64 { free_raw(lce.bytes) }
+            lci += 1u64
+        }
+    }
+    free_raw(rs.line_cache)
+    free_raw(rs.fill_template)
+    free_raw(rs.pat_scratch)
+    free_raw(rs.font_cache)
     free_raw(rs.color_scratch)
     free_raw(rs.keys_scratch)
     free_raw(rs.vals_scratch)
@@ -548,14 +626,102 @@ fn rrect_path(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr
     MacGfx.close_path(rs.cg_close_path, pv(rs.ctx))
 }
 
-fn fill_rrect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx, std.Unsafe } {
-    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), cr, cg, cb, ca)
-    if rtl <= 0.01f32 && rtr <= 0.01f32 && rbr <= 0.01f32 && rbl <= 0.01f32 {
-        MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), x, rs.h.to_f64() - (y + h), w, h)
-        return
+fn comp_byte(v: f64) -> u8 {
+    if !(v > 0.0) { return 0u8 }
+    if v >= 1.0 { return 255u8 }
+    (v * 255.0 + 0.5).to_u32().to_u8()
+}
+
+fn fill_bitmap_rect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, cr: f64, cg: f64, cb: f64, ca: f64) -> bool needs { CLib, std.Unsafe } {
+    if rs.data == 0u64 || rs.stride == 0u64 || rs.fill_template == 0u64 || rs.pat_scratch == 0u64 { return false }
+    if !(rs.scale > 0.0) || !(w > 0.0) || !(h > 0.0) || !(ca >= 0.999) { return false }
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) || !std.f64.is_finite(w) || !std.f64.is_finite(h) { return false }
+    let s = rs.scale
+    let max_x = (rs.w * 2u64).to_i64()
+    let max_y = (rs.h * 2u64).to_i64()
+    let x0 = std.f64.floor(x * s + 0.5).to_i64()
+    let x1 = std.f64.floor((x + w) * s + 0.5).to_i64()
+    let y0 = std.f64.floor(y * s + 0.5).to_i64()
+    let y1 = std.f64.floor((y + h) * s + 0.5).to_i64()
+    if x0 < 0i64 { x0 = 0i64 }
+    if y0 < 0i64 { y0 = 0i64 }
+    if x1 > max_x { x1 = max_x }
+    if y1 > max_y { y1 = max_y }
+    if !(x1 > x0) || !(y1 > y0) { return true }
+    let rb = comp_byte(cr).to_u32()
+    let gb = comp_byte(cg).to_u32()
+    let bb = comp_byte(cb).to_u32()
+    let pixel: u32 = (bb) | (gb << 8u32) | (rb << 16u32) | (255u32 << 24u32)
+    let p0: u64 = pixel.to_u64() | (pixel.to_u64() << 32u64)
+    let pat = m_at<u64>(rs.pat_scratch)
+    pat.write_at(0u64, p0)
+    pat.write_at(1u64, p0)
+    if x0 == 0i64 && x1 == max_x {
+        let base = rs.data.wrapping_add(y0.to_u64().wrapping_mul(rs.stride))
+        let total = (y1 - y0).to_u64().wrapping_mul(rs.stride)
+        CLib.memset_pattern16(m_at<u8>(rs.fill_template), p_at<u8>(rs.pat_scratch), std.ffi.CSize.from_u64(rs.stride))
+        let _ = CLib.memcpy(m_at<u8>(base), p_at<u8>(rs.fill_template), std.ffi.CSize.from_u64(rs.stride))
+        let filled = rs.stride
+        while filled < total {
+            let remain = total - filled
+            let chunk = if remain < filled { remain } else { filled }
+            let _ = CLib.memcpy(m_at<u8>(base.wrapping_add(filled)), p_at<u8>(base), std.ffi.CSize.from_u64(chunk))
+            filled = filled.wrapping_add(chunk)
+        }
+        return true
     }
-    rrect_path(rs, x, y, w, h, rtl, rtr, rbr, rbl)
-    MacGfx.fill_path(rs.cg_fill_path, pv(rs.ctx))
+    let row_bytes = (x1 - x0).to_u64().wrapping_mul(4u64)
+    let xoff = x0.to_u64().wrapping_mul(4u64)
+    CLib.memset_pattern16(m_at<u8>(rs.fill_template), p_at<u8>(rs.pat_scratch), std.ffi.CSize.from_u64(row_bytes))
+    let row = y0.to_u64()
+    let row_end = y1.to_u64()
+    while row < row_end {
+        let dst = rs.data.wrapping_add(row.wrapping_mul(rs.stride)).wrapping_add(xoff)
+        let _ = CLib.memcpy(m_at<u8>(dst), p_at<u8>(rs.fill_template), std.ffi.CSize.from_u64(row_bytes))
+        row = row.wrapping_add(1u64)
+    }
+    true
+}
+
+fn rrect_subpath(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx, std.Unsafe } {
+    let x0 = x
+    let x1 = x + w
+    let y0 = rs.h.to_f64() - (y_top + h)
+    let y1 = rs.h.to_f64() - y_top
+    let m = if w < h { w * 0.5 } else { h * 0.5 }
+    let maxr = if m > 0.0 { m } else { 0.0 }
+    let tl = clamp_radius(rtl, maxr)
+    let tr = clamp_radius(rtr, maxr)
+    let br = clamp_radius(rbr, maxr)
+    let bl = clamp_radius(rbl, maxr)
+    MacGfx.move_to(rs.cg_move_to, pv(rs.ctx), x0 + tl, y1)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x1, y1, x1, y0, tr)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x1, y0, x0, y0, br)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x0, y0, x0, y1, bl)
+    MacGfx.arc_to(rs.cg_arc_to, pv(rs.ctx), x0, y1, x1, y1, tl)
+    MacGfx.close_path(rs.cg_close_path, pv(rs.ctx))
+}
+
+fn fill_rrect_ring(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, ix: f64, iy: f64, iw: f64, ih: f64, irtl: f32, irtr: f32, irbr: f32, irbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx, std.Unsafe } {
+    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), cr, cg, cb, ca)
+    MacGfx.begin_path(rs.cg_begin_path, pv(rs.ctx))
+    rrect_subpath(rs, x, y, w, h, rtl, rtr, rbr, rbl)
+    rrect_subpath(rs, ix, iy, iw, ih, irtl, irtr, irbr, irbl)
+    MacGfx.eo_fill_path(rs.cg_eo_fill_path, pv(rs.ctx))
+}
+
+fn fill_rrect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx, std.Unsafe } {
+    let maxr = rtl
+    let maxr = if rtr > maxr { rtr } else { maxr }
+    let maxr = if rbr > maxr { rbr } else { maxr }
+    let maxr = if rbl > maxr { rbl } else { maxr }
+    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), cr, cg, cb, ca)
+    if maxr <= 0.01f32 {
+        MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), x, rs.h.to_f64() - (y + h), w, h)
+    } else {
+        rrect_path(rs, x, y, w, h, rtl, rtr, rbr, rbl)
+        MacGfx.fill_path(rs.cg_fill_path, pv(rs.ctx))
+    }
 }
 
 fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32) needs { MacGfx, std.Unsafe } {
@@ -571,18 +737,53 @@ fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f3
     }
 }
 
+fn line_cache_clear(rs: RenderState) needs { MacGfx, CLib, std.Unsafe } {
+    if rs.line_cache == 0u64 { return }
+    let i = 0u64
+    while i < 1024u64 {
+        let addr = rs.line_cache + i * 40u64
+        let e = m_at<LineCacheEntry>(addr).read()
+        if e.line != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(e.line)) }
+        if e.bytes != 0u64 { free_raw(e.bytes) }
+        m_at<LineCacheEntry>(addr).write(LineCacheEntry { hash: 0u64, font_key: 0u64, len: 0u64, bytes: 0u64, line: 0u64 })
+        i += 1u64
+    }
+}
+
+fn font_cache_clear(rs: RenderState) needs { MacGfx, CLib, std.Unsafe } {
+    line_cache_clear(rs)
+    if rs.font_cache == 0u64 { return }
+    let i = 0u64
+    while i < 16u64 {
+        let addr = rs.font_cache + i * 16u64
+        let e = m_at<FontCacheEntry>(addr).read()
+        if e.font != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(e.font)) }
+        m_at<FontCacheEntry>(addr).write(FontCacheEntry { key: 0u64, font: 0u64 })
+        i += 1u64
+    }
+}
+
 fn get_font(rs: RenderState, size_milli: u16, face: u8) -> u64 needs { MacGfx, std.Unsafe } {
+    let key: u64 = (size_milli.to_u64() << 8u64) | face.to_u64()
+    if rs.font_cache != 0u64 && key != 0u64 {
+        let i = 0u64
+        while i < 16u64 {
+            let e = m_at<FontCacheEntry>(rs.font_cache + i * 16u64).read()
+            if e.key == key && e.font != 0u64 { return e.font }
+            i += 1u64
+        }
+    }
     let pt = size_milli.to_f64() / 64.0
     let pt = if !(pt > 0.0) || pt < 6.0 { 6.0 } else { pt }
+    let font = 0u64
     if rs.font_buf != 0u64 && rs.ct_font_desc != 0u64 {
         let desc = p_at<u64>(rs.font_buf + 128u64 + face.to_u64() * 8u64).read()
         if desc != 0u64 {
-            let font = opt_p(MacGfx.font_create_desc(rs.ct_font_desc, pv(desc), pt, Option<std.ffi.Ptr<()>>.None))
-            if font != 0u64 { return font }
+            font = opt_p(MacGfx.font_create_desc(rs.ct_font_desc, pv(desc), pt, Option<std.ffi.Ptr<()>>.None))
         }
     }
     let mono = face == 4u8 || face == 6u8
-    if mono && rs.font_buf != 0u64 && rs.ct_font_name != 0u64 && rs.cf_str_bytes != 0u64 {
+    if font == 0u64 && mono && rs.font_buf != 0u64 && rs.ct_font_name != 0u64 && rs.cf_str_bytes != 0u64 {
         let n = 0u64
         while n < 127u64 && p_at<u8>(rs.font_buf + n).read() != 0u8 {
             n += 1u64
@@ -590,14 +791,35 @@ fn get_font(rs: RenderState, size_milli: u16, face: u8) -> u64 needs { MacGfx, s
         if n > 0u64 {
             let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, p_at<u8>(rs.font_buf), std.ffi.CLong.from_i64(n.to_i64()), 0x08000100u32, 0u8))
             if str != 0u64 {
-                let font = opt_p(MacGfx.font_create_name(rs.ct_font_name, pv(str), pt, Option<std.ffi.Ptr<()>>.None))
+                font = opt_p(MacGfx.font_create_name(rs.ct_font_name, pv(str), pt, Option<std.ffi.Ptr<()>>.None))
                 MacGfx.cf_release(rs.cf_release, pv(str))
-                if font != 0u64 { return font }
             }
         }
     }
-    let kind: u32 = if face == 4u8 || face == 6u8 { 1u32 } else if face == 2u8 || face == 3u8 { 3u32 } else { 2u32 }
-    opt_p(MacGfx.font_create_ui(rs.ct_font_ui, kind, pt, Option<std.ffi.Ptr<()>>.None))
+    if font == 0u64 {
+        let kind: u32 = if face == 4u8 || face == 6u8 { 1u32 } else if face == 2u8 || face == 3u8 { 3u32 } else { 2u32 }
+        font = opt_p(MacGfx.font_create_ui(rs.ct_font_ui, kind, pt, Option<std.ffi.Ptr<()>>.None))
+    }
+    if font != 0u64 && rs.font_cache != 0u64 && key != 0u64 {
+        let i = 0u64
+        let placed = false
+        while i < 16u64 {
+            let addr = rs.font_cache + i * 16u64
+            let e = m_at<FontCacheEntry>(addr).read()
+            if e.key == 0u64 {
+                m_at<FontCacheEntry>(addr).write(FontCacheEntry { key: key, font: font })
+                placed = true
+                break
+            }
+            i += 1u64
+        }
+        if !placed {
+            let e = m_at<FontCacheEntry>(rs.font_cache).read()
+            if e.font != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(e.font)) }
+            m_at<FontCacheEntry>(rs.font_cache).write(FontCacheEntry { key: key, font: font })
+        }
+    }
+    font
 }
 
 fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs { MacGfx, std.Unsafe, CLib } {
@@ -665,15 +887,52 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
     }
     let (fr, fg, fb, fa) = premul_srgb(fr0, fg0, fb0, fa0)
     let (br, bg, bb, ba) = premul_srgb(sr0, sg0, sb0, sa0)
-    let saved = false
+    let maxr = rtl
+    let maxr = if rtr > maxr { rtr } else { maxr }
+    let maxr = if rbr > maxr { rbr } else { maxr }
+    let maxr = if rbl > maxr { rbl } else { maxr }
+    let bwchk = if bw > 0.0f32 { bw.to_f64() } else { 0.0 }
+    let has_border = bwchk > 0.01 && ba > 0.001
+    let clip_rect_ok = !has_clip || (cr0 <= 0.01f32 && cr1 <= 0.01f32 && cr2 <= 0.01f32 && cr3 <= 0.01f32)
+    if !has_border && maxr <= 0.01f32 && fa >= 0.999 && clip_rect_ok {
+        if !has_clip {
+            if fill_bitmap_rect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), fr, fg, fb, fa) {
+                return
+            }
+        } else {
+            let rx0 = rx.to_f64()
+            let ry0 = ry.to_f64()
+            let rx1 = rx0 + rw.to_f64()
+            let ry1 = ry0 + rh.to_f64()
+            let cx1 = clx + clw
+            let cy1 = cly + clh
+            let ix0 = if rx0 > clx { rx0 } else { clx }
+            let iy0 = if ry0 > cly { ry0 } else { cly }
+            let ix1 = if rx1 < cx1 { rx1 } else { cx1 }
+            let iy1 = if ry1 < cy1 { ry1 } else { cy1 }
+            if !(ix1 > ix0) || !(iy1 > iy0) { return }
+            if fill_bitmap_rect(rs, ix0, iy0, ix1 - ix0, iy1 - iy0, fr, fg, fb, fa) {
+                return
+            }
+        }
+    }
     if has_clip {
         MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
         apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3)
-        saved = true
     }
     let bw64 = if bw > 0.0f32 { bw.to_f64() } else { 0.0 }
     if bw64 > 0.01 && ba > 0.001 {
-        fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, br, bg, bb, ba)
+        if fa <= 0.001 && rw.to_f64() > bw64 * 2.0 && rh.to_f64() > bw64 * 2.0 {
+            let ir0 = if rtl > bw { rtl - bw } else { 0.0f32 }
+            let ir1 = if rtr > bw { rtr - bw } else { 0.0f32 }
+            let ir2 = if rbr > bw { rbr - bw } else { 0.0f32 }
+            let ir3 = if rbl > bw { rbl - bw } else { 0.0f32 }
+            fill_rrect_ring(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl,
+                rx.to_f64() + bw64, ry.to_f64() + bw64, rw.to_f64() - bw64 * 2.0, rh.to_f64() - bw64 * 2.0,
+                ir0, ir1, ir2, ir3, br, bg, bb, ba)
+        } else {
+            fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, br, bg, bb, ba)
+        }
     }
     if fa > 0.001 {
         if bw64 > 0.01 && ba > 0.001 && rw.to_f64() > bw64 * 2.0 && rh.to_f64() > bw64 * 2.0 {
@@ -686,7 +945,7 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
             fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, fr, fg, fb, fa)
         }
     }
-    if saved { MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx)) }
+    if has_clip { MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx)) }
 }
 
 fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_bytes: [u8]) needs { MacGfx, std.Unsafe, CLib } {
@@ -775,36 +1034,70 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
     if !(iw > 0.5) || !(ih > 0.5) { return }
     let font = get_font(rs, size_milli, face)
     if font == 0u64 { return }
-    let buf = cmalloc(byte_len)
-    if buf.raw() == 0u64 { MacGfx.cf_release(rs.cf_release, pv(font)); return }
-    let k = 0u64
-    while k < byte_len {
-        buf.write_at(k, text_bytes[byte_off + k])
-        k += 1u64
+    let font_key: u64 = (size_milli.to_u64() << 8u64) | face.to_u64()
+    let h: u64 = (1469598103934665603u64 ^ font_key).wrapping_mul(1099511628211u64)
+    let hi = 0u64
+    while hi < byte_len {
+        h = (h ^ text_bytes[byte_off + hi].to_u64()).wrapping_mul(1099511628211u64)
+        hi += 1u64
     }
-    let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(byte_len.to_i64()), 0x08000100u32, 0u8))
-    CLib.free(buf)
-    if str == 0u64 { MacGfx.cf_release(rs.cf_release, pv(font)); return }
-    let comps = m_at<f64>(rs.color_scratch)
-    comps.write_at(0u64, ra)
-    comps.write_at(1u64, ga)
-    comps.write_at(2u64, ba)
-    comps.write_at(3u64, aa)
-    let color = opt_p(MacGfx.color_create(rs.cg_color_create, pv(rs.space), p_at<f64>(rs.color_scratch)))
-    if color == 0u64 {
+    let line = 0u64
+    let cache_ok = rs.line_cache != 0u64
+    let slot_off = (h & 1023u64) * 40u64
+    if cache_ok {
+        let ce = m_at<LineCacheEntry>(rs.line_cache + slot_off).read()
+        if ce.line != 0u64 && ce.hash == h && ce.font_key == font_key && ce.len == byte_len && ce.bytes != 0u64 {
+            let eq = true
+            let ci = 0u64
+            while ci < byte_len {
+                if p_at<u8>(ce.bytes + ci).read() != text_bytes[byte_off + ci] {
+                    eq = false
+                    break
+                }
+                ci += 1u64
+            }
+            if eq { line = ce.line }
+        }
+    }
+    if line == 0u64 {
+        let buf = cmalloc(byte_len)
+        if buf.raw() == 0u64 { return }
+        let k = 0u64
+        while k < byte_len {
+            buf.write_at(k, text_bytes[byte_off + k])
+            k += 1u64
+        }
+        let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(byte_len.to_i64()), 0x08000100u32, 0u8))
+        if str == 0u64 {
+            CLib.free(buf)
+            return
+        }
+        let keyp = m_at<PtrCell>(rs.keys_scratch)
+        keyp.write_at(0u64, PtrCell { raw: pv(rs.key_font_attr) })
+        keyp.write_at(1u64, PtrCell { raw: pv(rs.key_ctx_attr) })
+        let valp = m_at<PtrCell>(rs.vals_scratch)
+        valp.write_at(0u64, PtrCell { raw: pv(font) })
+        valp.write_at(1u64, PtrCell { raw: pv(rs.bool_true) })
+        let attrs = opt_p(MacGfx.cf_dict_create(rs.cf_dict_create, Option<std.ffi.Ptr<()>>.None, p_at<()>(rs.keys_scratch), p_at<()>(rs.vals_scratch), std.ffi.CLong.from_i64(2i64), pv(rs.cb_key), pv(rs.cb_val)))
+        let astr = if attrs != 0u64 { opt_p(MacGfx.cf_attr_str_create(rs.cf_attr_str_create, Option<std.ffi.Ptr<()>>.None, pv(str), pv(attrs))) } else { 0u64 }
+        let new_line = if astr != 0u64 { opt_p(MacGfx.line_create(rs.ct_line_create, pv(astr))) } else { 0u64 }
+        if astr != 0u64 { MacGfx.cf_release(rs.cf_release, pv(astr)) }
+        if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, pv(attrs)) }
         MacGfx.cf_release(rs.cf_release, pv(str))
-        MacGfx.cf_release(rs.cf_release, pv(font))
-        return
+        if new_line == 0u64 {
+            CLib.free(buf)
+            return
+        }
+        line = new_line
+        if cache_ok {
+            let old = m_at<LineCacheEntry>(rs.line_cache + slot_off).read()
+            if old.line != 0u64 { MacGfx.cf_release(rs.cf_release, pv(old.line)) }
+            if old.bytes != 0u64 { free_raw(old.bytes) }
+            m_at<LineCacheEntry>(rs.line_cache + slot_off).write(LineCacheEntry { hash: h, font_key: font_key, len: byte_len, bytes: buf.raw(), line: line })
+        } else {
+            CLib.free(buf)
+        }
     }
-    let keyp = m_at<PtrCell>(rs.keys_scratch)
-    keyp.write_at(0u64, PtrCell { raw: pv(rs.key_font_attr) })
-    keyp.write_at(1u64, PtrCell { raw: pv(rs.key_fg_attr) })
-    let valp = m_at<PtrCell>(rs.vals_scratch)
-    valp.write_at(0u64, PtrCell { raw: pv(font) })
-    valp.write_at(1u64, PtrCell { raw: pv(color) })
-    let attrs = opt_p(MacGfx.cf_dict_create(rs.cf_dict_create, Option<std.ffi.Ptr<()>>.None, p_at<()>(rs.keys_scratch), p_at<()>(rs.vals_scratch), std.ffi.CLong.from_i64(2i64), pv(rs.cb_key), pv(rs.cb_val)))
-    let astr = if attrs != 0u64 { opt_p(MacGfx.cf_attr_str_create(rs.cf_attr_str_create, Option<std.ffi.Ptr<()>>.None, pv(str), pv(attrs))) } else { 0u64 }
-    let line = if astr != 0u64 { opt_p(MacGfx.line_create(rs.ct_line_create, pv(astr))) } else { 0u64 }
     if line != 0u64 {
         MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
         if has_extra {
@@ -832,16 +1125,21 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
         } else {
             ry.to_f64() + shy + (rh.to_f64() + asc - desc) * 0.5
         }
+        let comps = m_at<f64>(rs.color_scratch)
+        comps.write_at(0u64, ra)
+        comps.write_at(1u64, ga)
+        comps.write_at(2u64, ba)
+        comps.write_at(3u64, aa)
+        let color = opt_p(MacGfx.color_create(rs.cg_color_create, pv(rs.space), p_at<f64>(rs.color_scratch)))
+        if color != 0u64 {
+            MacGfx.set_fill_color(rs.cg_set_fill_color, pv(rs.ctx), pv(color))
+            MacGfx.cf_release(rs.cf_release, pv(color))
+        }
         MacGfx.set_text_pos(rs.cg_text_pos, pv(rs.ctx), ox, rs.h.to_f64() - by)
         MacGfx.line_draw(rs.ct_line_draw, pv(line), pv(rs.ctx))
         MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
-        MacGfx.cf_release(rs.cf_release, pv(line))
     }
-    if astr != 0u64 { MacGfx.cf_release(rs.cf_release, pv(astr)) }
-    if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, pv(attrs)) }
-    MacGfx.cf_release(rs.cf_release, pv(color))
-    MacGfx.cf_release(rs.cf_release, pv(str))
-    MacGfx.cf_release(rs.cf_release, pv(font))
+    if line != 0u64 && !cache_ok { MacGfx.cf_release(rs.cf_release, pv(line)) }
 }
 
 fn empty_img_slot() -> ImageSlot { ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64, cg: 0u64 } }
@@ -1040,8 +1338,44 @@ fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs:
         rn += 1u64
     }
     MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
-    MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), 0.11, 0.11, 0.12, 1.0)
-    MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), 0.0, 0.0, w, h)
+    let has_full_cover = false
+    let fqi = 0u64
+    while fqi < quads.len {
+        let fq = quads[fqi].b
+        if prim_layer_quad(fq) == 0u64 && (b_u32(fq, 36u64) & 32u32) == 0u32 {
+            let fx = b_f32(fq, 0u64)
+            let fy = b_f32(fq, 4u64)
+            let fw = b_f32(fq, 8u64)
+            let fh = b_f32(fq, 12u64)
+            let fc0 = b_f32(fq, 16u64)
+            let fc1 = b_f32(fq, 20u64)
+            let fc2 = b_f32(fq, 24u64)
+            let fc3 = b_f32(fq, 28u64)
+            let fmaxr = b_half(fq, 40u64)
+            let fr1 = b_half(fq, 42u64)
+            let fr2 = b_half(fq, 44u64)
+            let fr3 = b_half(fq, 46u64)
+            let fmaxr = if fr1 > fmaxr { fr1 } else { fmaxr }
+            let fmaxr = if fr2 > fmaxr { fr2 } else { fmaxr }
+            let fmaxr = if fr3 > fmaxr { fr3 } else { fmaxr }
+            let fbw = b_half(fq, 48u64)
+            let falpha = b_half(fq, 62u64)
+            if fc0 == 0.0f32 && fc1 == 0.0f32 && fc2 == 0.0f32 && fc3 == 0.0f32
+                && falpha >= 0.999f32 && fbw <= 0.01f32 && fmaxr <= 0.01f32
+                && fx <= 0.5 && fy <= 0.5 && fx + fw >= w.to_f32() - 0.5 && fy + fh >= h.to_f32() - 0.5
+            {
+                has_full_cover = true
+                break
+            }
+        }
+        fqi += 1u64
+    }
+    if !has_full_cover {
+        if !fill_bitmap_rect(rs, 0.0, 0.0, w, h, 0.11, 0.11, 0.12, 1.0) {
+            MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), 0.11, 0.11, 0.12, 1.0)
+            MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), 0.0, 0.0, w, h)
+        }
+    }
     present_layer_mac(rs, 0u64, max_band, quads, images, runs, text_bytes, clips, img_slots, 0u64)
     if has_overlay {
         let base_img = opt_p(MacGfx.bitmap_image(rs.cg_bitmap_image, pv(rs.ctx)))
@@ -1159,10 +1493,7 @@ fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f
     let font = get_font(rs, sm, face)
     if font == 0u64 { return 0.0f32 }
     let buf = cmalloc(text.len)
-    if buf.raw() == 0u64 {
-        MacGfx.cf_release(rs.cf_release, pv(font))
-        return 0.0f32
-    }
+    if buf.raw() == 0u64 { return 0.0f32 }
     let k = 0u64
     while k < text.len {
         buf.write_at(k, text[k])
@@ -1170,10 +1501,7 @@ fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f
     }
     let str = opt_p(MacGfx.cf_str_bytes(rs.cf_str_bytes, Option<std.ffi.Ptr<()>>.None, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(text.len.to_i64()), 0x08000100u32, 0u8))
     CLib.free(buf)
-    if str == 0u64 {
-        MacGfx.cf_release(rs.cf_release, pv(font))
-        return 0.0f32
-    }
+    if str == 0u64 { return 0.0f32 }
     let keyp = m_at<PtrCell>(rs.keys_scratch)
     keyp.write_at(0u64, PtrCell { raw: pv(rs.key_font_attr) })
     let valp = m_at<PtrCell>(rs.vals_scratch)
@@ -1186,7 +1514,6 @@ fn render_measure(rs: RenderState, text: [u8], size_pt: f32, face_raw: u64) -> f
     if astr != 0u64 { MacGfx.cf_release(rs.cf_release, pv(astr)) }
     if attrs != 0u64 { MacGfx.cf_release(rs.cf_release, pv(attrs)) }
     MacGfx.cf_release(rs.cf_release, pv(str))
-    MacGfx.cf_release(rs.cf_release, pv(font))
     width
 }
 
@@ -1201,17 +1528,16 @@ fn render_font_metrics(rs: RenderState, size_pt: f32, face_raw: u64, mut out: [f
     out[1u64] = MacGfx.font_descent(rs.ct_font_descent, pv(font)).to_f32()
     out[2u64] = if rs.ct_font_leading != 0u64 { MacGfx.font_leading(rs.ct_font_leading, pv(font)).to_f32() } else { 0.0f32 }
     out[3u64] = MacGfx.font_cap(rs.ct_font_cap, pv(font)).to_f32()
-    MacGfx.cf_release(rs.cf_release, pv(font))
     4u64
 }
 
-fn event_text_scalar(host: u64, ev: u64) -> u32 needs { std.Unsafe, MacGfx, CLib, AppKit } {
-    if host == 0u64 { return 0u32 }
+fn event_text_ptr(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib, AppKit } {
+    if host == 0u64 { return 0u64 }
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
     let st = sp.read()
-    if st.render == 0u64 { return 0u32 }
+    if st.render == 0u64 { return 0u64 }
     let rs = read_render(st.render)
-    if rs.f_msg == 0u64 || rs.sel_characters == 0u64 || rs.sel_utf8_string == 0u64 { return 0u32 }
+    if rs.f_msg == 0u64 || rs.sel_characters == 0u64 || rs.sel_utf8_string == 0u64 { return 0u64 }
     let raw_flags = AppKit.ev_mods(ObjcId { raw: ev })
     let chord = ((raw_flags >> 20u64) & 1u64) != 0u64 || ((raw_flags >> 18u64) & 1u64) != 0u64
     let chars_sel = if chord {
@@ -1220,28 +1546,32 @@ fn event_text_scalar(host: u64, ev: u64) -> u32 needs { std.Unsafe, MacGfx, CLib
         rs.sel_characters
     }
     let ns = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ev), pv(chars_sel)))
-    if ns == 0u64 { return 0u32 }
-    let ptr = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ns), pv(rs.sel_utf8_string)))
-    if ptr == 0u64 { return 0u32 }
+    if ns == 0u64 { return 0u64 }
+    opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ns), pv(rs.sel_utf8_string)))
+}
+
+fn event_text_scalar_at(ptr: u64, off: u64) -> (u32, u64) needs { std.Unsafe } {
+    if ptr == 0u64 { return (0u32, 0u64) }
     let p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(ptr)
-    let b0 = p.read()
-    if b0 < 0x80u8 { return b0.to_u32() }
+    let b0 = p.byte_add(off).read()
+    if b0 == 0u8 { return (0u32, 0u64) }
+    if b0 < 0x80u8 { return (b0.to_u32(), 1u64) }
     if (b0 & 0xE0u8) == 0xC0u8 {
-        let b1 = p.byte_add(1u64).read()
-        return (((b0 & 0x1Fu8).to_u32() << 6u32) | (b1 & 0x3Fu8).to_u32())
+        let b1 = p.byte_add(off + 1u64).read()
+        return ((((b0 & 0x1Fu8).to_u32() << 6u32) | (b1 & 0x3Fu8).to_u32()), 2u64)
     }
     if (b0 & 0xF0u8) == 0xE0u8 {
-        let b1 = p.byte_add(1u64).read()
-        let b2 = p.byte_add(2u64).read()
-        return (((b0 & 0x0Fu8).to_u32() << 12u32) | ((b1 & 0x3Fu8).to_u32() << 6u32) | (b2 & 0x3Fu8).to_u32())
+        let b1 = p.byte_add(off + 1u64).read()
+        let b2 = p.byte_add(off + 2u64).read()
+        return ((((b0 & 0x0Fu8).to_u32() << 12u32) | ((b1 & 0x3Fu8).to_u32() << 6u32) | (b2 & 0x3Fu8).to_u32()), 3u64)
     }
     if (b0 & 0xF8u8) == 0xF0u8 {
-        let b1 = p.byte_add(1u64).read()
-        let b2 = p.byte_add(2u64).read()
-        let b3 = p.byte_add(3u64).read()
-        return (((b0 & 0x07u8).to_u32() << 18u32) | ((b1 & 0x3Fu8).to_u32() << 12u32) | ((b2 & 0x3Fu8).to_u32() << 6u32) | (b3 & 0x3Fu8).to_u32())
+        let b1 = p.byte_add(off + 1u64).read()
+        let b2 = p.byte_add(off + 2u64).read()
+        let b3 = p.byte_add(off + 3u64).read()
+        return ((((b0 & 0x07u8).to_u32() << 18u32) | ((b1 & 0x3Fu8).to_u32() << 12u32) | ((b2 & 0x3Fu8).to_u32() << 6u32) | (b3 & 0x3Fu8).to_u32()), 4u64)
     }
-    0u32
+    (0u32, 1u64)
 }
 
 fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib } {
@@ -1264,7 +1594,7 @@ fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib }
 }
 
 fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
-    let p = cmalloc(16384u64)
+    let p = cmalloc(std.mem.size_of<HostState>())
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
     let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let slot0 = ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64, cg: 0u64 }
@@ -1298,8 +1628,8 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
         events_len: 0u32
         render: 0u64
         font_buf: font_buf.raw()
-        images: [slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0]
-        events: [zero, zero, zero, zero, zero, zero, zero, zero]
+        images: [slot0; 256]
+        events: [zero; 256]
     }
     sp.write(init)
     sp
@@ -1670,7 +2000,7 @@ pub fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
-        if st.events_len < 8u32 {
+        if st.events_len < 256u32 {
             let i = st.events_len.to_u64()
             st.events[i] = HostEvent { kind: kind.to_u32(), mods: mods.to_u32(), a: a.to_i32(), b: b.to_i32(), t_ns: provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
             st.events_len += 1u32
@@ -1808,7 +2138,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                     }
                 }
                 let suppress_drag_move = st.drag_active && (t == 5u64 || t == 6u64)
-                if !resize_event && !suppress_drag_move && st.events_len < 8u32 {
+                if !resize_event && !suppress_drag_move && st.events_len < 256u32 {
                     let packed = mouse_pos_blood(host, ev.raw)
                     let x = (packed & 0xFFFFFFFFu64).to_u32().to_i32()
                     let y = (packed >> 32u64).to_u32().to_i32()
@@ -1818,7 +2148,7 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                     st.events_len += 1u32
                     total += 1u64
                 }
-            } else if t == 22u64 && st.events_len < 8u32 {
+            } else if t == 22u64 && st.events_len < 256u32 {
                 let base_mods = translate_mods(AppKit.ev_mods(ev))
                 let dx_pt = AppKit.scroll_dx(ev)
                 let dy_pt = AppKit.scroll_dy(ev)
@@ -1839,24 +2169,35 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
                 let code = AppKit.ev_keycode(ev)
                 let kc = map_key(code)
                 let mods = translate_mods(AppKit.ev_mods(ev))
-                if kc != 0 && st.events_len < 8u32 {
+                let text_ptr = if t == 10u64 { event_text_ptr(host, ev.raw) } else { 0u64 }
+                let (scalar, _) = if text_ptr != 0u64 { event_text_scalar_at(text_ptr, 0u64) } else { (0u32, 0u64) }
+                let composed_text = scalar >= 32u32 && scalar != 127u32 && scalar < 0xF700u32 && (kc == 0i32 || (kc == 32i32 && scalar != 32u32))
+                if kc != 0 && !composed_text && st.events_len < 256u32 {
                     let k: u32 = if t == 10u64 { 7u32 } else { 18u32 }
                     st.events[st.events_len.to_u64()] = HostEvent { kind: k, mods: mods, a: kc, b: code.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
                     st.events_len += 1u32
                     total += 1u64
-                } else if t == 10u64 && st.events_len < 8u32 {
-                    let scalar = event_text_scalar(host, ev.raw)
-                    if scalar >= 32u32 && scalar != 127u32 && scalar < 0xF700u32 {
-                        let chord = (mods & 0x9u32) != 0u32
-                        if chord {
-                            let ch: u32 = scalar
-                            let ch: u32 = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
-                            st.events[st.events_len.to_u64()] = HostEvent { kind: 7u32, mods: mods, a: ch.to_i32(), b: code.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
-                        } else {
-                            st.events[st.events_len.to_u64()] = HostEvent { kind: 8u32, mods: mods, a: 0i32, b: scalar.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
-                        }
+                } else if t == 10u64 && composed_text {
+                    let chord = (mods & 0x9u32) != 0u32
+                    if chord && st.events_len < 256u32 {
+                        let ch: u32 = scalar
+                        let ch: u32 = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+                        st.events[st.events_len.to_u64()] = HostEvent { kind: 7u32, mods: mods, a: ch.to_i32(), b: code.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
                         st.events_len += 1u32
                         total += 1u64
+                    } else if !chord {
+                        let off = 0u64
+                        let step = 1u64
+                        while st.events_len < 256u32 && step > 0u64 {
+                            let (sc, sz) = event_text_scalar_at(text_ptr, off)
+                            if sz == 0u64 { break }
+                            if sc >= 32u32 && sc != 127u32 && sc < 0xF700u32 {
+                                st.events[st.events_len.to_u64()] = HostEvent { kind: 8u32, mods: mods, a: 0i32, b: sc.to_i32(), t_ns: CLib.clock_gettime_nsec_np(6u32) }
+                                st.events_len += 1u32
+                                total += 1u64
+                            }
+                            off += sz
+                        }
                     }
                 }
             }
@@ -1925,14 +2266,14 @@ fn pump_events(host: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit
             let hidden = AppKit.app_hidden(app) & 1u64
             if st.visible != 0u32 && visible == 0u64 && minimized == 0u64 && hidden == 0u64 {
                 st.closed = 1u32
-                if st.events_len < 8u32 {
+                if st.events_len < 256u32 {
                     st.events[st.events_len.to_u64()] = HostEvent { kind: 10u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: CLib.clock_gettime_nsec_np(6u32) }
                     st.events_len += 1u32
                     total += 1u64
                 }
             }
         }
-        if st.render != 0u64 && st.events_len < 8u32 {
+        if st.render != 0u64 && st.events_len < 256u32 {
             let old_rs = read_render(st.render)
             let bounds = view_bounds_size(old_rs, st.view.raw)
             let nw = if bounds.w > 0.5 { (bounds.w + 0.5).to_u64() } else { 0u64 }
@@ -1968,16 +2309,23 @@ pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
         let _ = pump_events(host)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
+        let total: u64 = st.events_len.to_u64()
         let n: u64 = 0
-        while n < st.events_len.to_u64() && n < ev.len {
+        while n < total && n < ev.len {
             ev[n] = st.events[n]
             n += 1u64
         }
+        let remain = total - n
+        let ri = 0u64
+        while ri < remain {
+            st.events[ri] = st.events[n + ri]
+            ri += 1u64
+        }
+        st.events_len = remain.to_u32()
         if n == 0u64 && wait_ms > 0u64 {
             let us = if wait_ms > 10u64 { 10000u32 } else { (wait_ms * 1000u64).to_u32() }
             let _ = CLib.usleep(us)
         }
-        st.events_len = 0u32
         sp.write(st)
         n
     }
@@ -2010,6 +2358,11 @@ pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8],
         let st = sp.read()
         if st.render == 0u64 { return 0u64 }
         let rs = RenderState { font_buf: st.font_buf, ..read_render(st.render) }
+        if rs.ctx != 0u64 && rs.cg_bitmap_data != 0u64 && rs.cg_bitmap_bpr != 0u64 {
+            rs.data = opt_p(MacGfx.bitmap_data(rs.cg_bitmap_data, pv(rs.ctx)))
+            let bpr = MacGfx.bitmap_bytes_per_row(rs.cg_bitmap_bpr, pv(rs.ctx))
+            if bpr != 0u64 { rs.stride = bpr }
+        }
         present_render(rs, quads, images, runs, text_bytes, clips, st.images)
         1u64
     }
@@ -2065,6 +2418,7 @@ pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 {
             }
             buf.write_at(n, 0u8)
         }
+        font_cache_clear(rs)
         1u64
     }
 }
