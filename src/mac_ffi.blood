@@ -112,6 +112,7 @@ pub struct HostState {
 
 pub extern service CLib {
     fn malloc(n: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "malloc";
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "calloc";
     fn free(p: std.ffi.MutPtr<u8>) = "free";
     fn usleep(us: u32) -> i32 = "usleep";
     fn dlopen(path: std.ffi.CStr, flags: i32) -> Option<std.ffi.Ptr<()>> = "dlopen";
@@ -240,6 +241,11 @@ pub struct RenderState {
     pub cg_set_alpha: u64 = 0u64
     pub cg_set_interp: u64 = 0u64
     pub ct_font_name: u64 = 0u64
+    pub ct_font_desc: u64 = 0u64
+    pub cf_url_path: u64 = 0u64
+    pub ct_fonts_url: u64 = 0u64
+    pub cf_array_count: u64 = 0u64
+    pub cf_array_get: u64 = 0u64
     pub font_buf: u64 = 0u64
     pub cg_color_create: u64 = 0u64
     pub cf_str_bytes: u64 = 0u64
@@ -284,6 +290,11 @@ pub extern service MacGfx {
     @indirect fn cf_release(fp: u64, obj: std.ffi.Ptr<()>);
     @indirect fn font_create_ui(fp: u64, kind: u32, size: f64, lang: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn font_create_name(fp: u64, name: std.ffi.Ptr<()>, size: f64, matrix: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn font_create_desc(fp: u64, desc: std.ffi.Ptr<()>, size: f64, matrix: Option<std.ffi.Ptr<()>>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn url_from_path(fp: u64, bytes: std.ffi.Ptr<u8>, len: std.ffi.CLong, is_dir: bool) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn fonts_from_url(fp: u64, url: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn array_count(fp: u64, arr: std.ffi.Ptr<()>) -> std.ffi.CLong;
+    @indirect fn array_get(fp: u64, arr: std.ffi.Ptr<()>, idx: std.ffi.CLong) -> Option<std.ffi.Ptr<()>>;
     @indirect fn font_ascent(fp: u64, font: std.ffi.Ptr<()>) -> f64;
     @indirect fn font_descent(fp: u64, font: std.ffi.Ptr<()>) -> f64;
     @indirect fn font_leading(fp: u64, font: std.ffi.Ptr<()>) -> f64;
@@ -395,6 +406,11 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.cg_set_alpha = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSetAlpha"))
     rs.cg_set_interp = dlsym_tok(lib_cg, std.ffi.cstr_static("CGContextSetInterpolationQuality"))
     rs.ct_font_name = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontCreateWithName"))
+    rs.ct_font_desc = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontCreateWithFontDescriptor"))
+    rs.cf_url_path = dlsym_tok(lib_cf, std.ffi.cstr_static("CFURLCreateFromFileSystemRepresentation"))
+    rs.ct_fonts_url = dlsym_tok(lib_ct, std.ffi.cstr_static("CTFontManagerCreateFontDescriptorsFromURL"))
+    rs.cf_array_count = dlsym_tok(lib_cf, std.ffi.cstr_static("CFArrayGetCount"))
+    rs.cf_array_get = dlsym_tok(lib_cf, std.ffi.cstr_static("CFArrayGetValueAtIndex"))
     rs.cg_color_create = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorCreate"))
     rs.cf_str_bytes = dlsym_tok(lib_cf, std.ffi.cstr_static("CFStringCreateWithBytes"))
     rs.cf_dict_create = dlsym_tok(lib_cf, std.ffi.cstr_static("CFDictionaryCreate"))
@@ -558,6 +574,13 @@ fn apply_clip(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f3
 fn get_font(rs: RenderState, size_milli: u16, face: u8) -> u64 needs { MacGfx, std.Unsafe } {
     let pt = size_milli.to_f64() / 64.0
     let pt = if !(pt > 0.0) || pt < 6.0 { 6.0 } else { pt }
+    if rs.font_buf != 0u64 && rs.ct_font_desc != 0u64 {
+        let desc = p_at<u64>(rs.font_buf + 128u64 + face.to_u64() * 8u64).read()
+        if desc != 0u64 {
+            let font = opt_p(MacGfx.font_create_desc(rs.ct_font_desc, pv(desc), pt, Option<std.ffi.Ptr<()>>.None))
+            if font != 0u64 { return font }
+        }
+    }
     let mono = face == 4u8 || face == 6u8
     if mono && rs.font_buf != 0u64 && rs.ct_font_name != 0u64 && rs.cf_str_bytes != 0u64 {
         let n = 0u64
@@ -1245,8 +1268,7 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
     let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let slot0 = ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64, cg: 0u64 }
-    let font_buf = cmalloc(128u64)
-    if font_buf.raw() != 0u64 { font_buf.write_at(0u64, 0u8) }
+    let font_buf = CLib.calloc(std.ffi.CSize.from_u64(2304u64), std.ffi.CSize.from_u64(1u64))
     let init = HostState {
         window: objc_zero()
         view: objc_zero()
@@ -1999,20 +2021,50 @@ pub fn gpu_fence(host: u64, token: u64) -> u64 { let _ = (host, token); 0u64 }
 
 @c_fn("blood_ui_font")
 pub fn font(host: u64, face: u64, spec: [u8], weight: u64) -> u64 {
-    let _ = (face, weight)
-    provide { std.Unsafe } {
-        if host == 0u64 { return 0u64 }
+    let _ = weight
+    provide { std.Unsafe, CLib, MacGfx } {
+        if host == 0u64 || face > 255u64 || spec.len == 0u64 || spec.len > 4096u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
-        if st.font_buf == 0u64 { return 0u64 }
-        let buf: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(st.font_buf)
-        let n = if spec.len < 127u64 { spec.len } else { 127u64 }
-        let i = 0u64
-        while i < n {
-            buf.write_at(i, spec[i])
-            i += 1u64
+        if st.font_buf == 0u64 || st.render == 0u64 { return 0u64 }
+        let rs = read_render(st.render)
+        if rs.cf_url_path != 0u64 && rs.ct_fonts_url != 0u64 && rs.cf_array_count != 0u64 && rs.cf_array_get != 0u64 && rs.cf_release != 0u64 {
+            let buf = cmalloc(spec.len)
+            if buf.raw() == 0u64 { return 0u64 }
+            let i = 0u64
+            while i < spec.len {
+                buf.write_at(i, spec[i])
+                i += 1u64
+            }
+            let url = MacGfx.url_from_path(rs.cf_url_path, std.ffi.Ptr.as_const(buf), std.ffi.CLong.from_i64(spec.len.to_i64()), false)
+            CLib.free(buf)
+            if url is .Some(u) {
+                let urlp = u.value
+                let arr = MacGfx.fonts_from_url(rs.ct_fonts_url, urlp)
+                MacGfx.cf_release(rs.cf_release, urlp)
+                if arr is .Some(a) {
+                    let arrp = a.value
+                    let n = MacGfx.array_count(rs.cf_array_count, arrp)
+                    if n > 0 {
+                        let desc = MacGfx.array_get(rs.cf_array_get, arrp, std.ffi.CLong.from_i64(0i64))
+                        if desc is .Some(d) {
+                            let slot = st.font_buf + 128u64 + face * 8u64
+                            m_at<u64>(slot).write(d.value.raw())
+                        }
+                    }
+                }
+            }
         }
-        buf.write_at(n, 0u8)
+        if face == 4u64 || face == 6u64 {
+            let buf: std.ffi.MutPtr<u8> = std.ffi.MutPtr.from_raw(st.font_buf)
+            let n = if spec.len < 127u64 { spec.len } else { 127u64 }
+            let i = 0u64
+            while i < n {
+                buf.write_at(i, spec[i])
+                i += 1u64
+            }
+            buf.write_at(n, 0u8)
+        }
         1u64
     }
 }
@@ -2081,7 +2133,7 @@ pub fn measure_text(host: u64, text: [u8], size_pt: f32, weight: u64, family: [u
             let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
             let st = sp.read()
             if st.render != 0u64 {
-                let rs = read_render(st.render)
+                let rs = RenderState { font_buf: st.font_buf, ..read_render(st.render) }
                 let w = render_measure(rs, text, size_pt, weight)
                 if w > 0.0 { return w }
             }
@@ -2101,7 +2153,7 @@ pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
             let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
             let st = sp.read()
             if st.render != 0u64 {
-                let rs = read_render(st.render)
+                let rs = RenderState { font_buf: st.font_buf, ..read_render(st.render) }
                 let n = render_font_metrics(rs, size_pt, face, mut out)
                 if n > 0u64 { return n }
             }
