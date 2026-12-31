@@ -72,9 +72,9 @@ pub struct ImeCursor { pub b: [u8; 32] }
 pub struct GlassKnobs { pub b: [u8; 28] }
 
 @repr(C) @derive(Copy)
-pub struct ImageSlot { pub id: u64, pub data: u64, pub w: u64, pub h: u64 }
+pub struct ImageSlot { pub id: u64, pub data: u64, pub w: u64, pub h: u64, pub cg: u64 }
 
-const MAC_IMG_SLOTS: u64 = 8u64
+const MAC_IMG_SLOTS: u64 = 256u64
 
 @repr(C) @derive(Copy)
 pub struct HostState {
@@ -106,7 +106,7 @@ pub struct HostState {
     pub events_len: u32,
     pub render: u64,
     pub font_buf: u64,
-    pub images: [ImageSlot; 8],
+    pub images: [ImageSlot; 256],
     pub events: [HostEvent; 8],
 }
 
@@ -135,6 +135,8 @@ pub extern service AppKit {
     @objc("distantPast") fn distant_past(cls: ObjcId) -> ObjcId;
     @objc("stringWithUTF8String:") fn nsstring(cls: ObjcId, s: std.ffi.CStr) -> ObjcId;
     @objc("setTitle:") fn set_title(win: ObjcId, title: ObjcId);
+    @objc("sRGBColorSpace") fn srgb_color_space(cls: ObjcId) -> ObjcId;
+    @objc("setColorSpace:") fn set_color_space(win: ObjcId, space: ObjcId);
     @objc("setContentView:") fn set_content_view(win: ObjcId, view: ObjcId);
     @objc("makeKeyAndOrderFront:") fn order_front(win: ObjcId, sender: ObjcId);
     @objc("orderOut:") fn order_out(win: ObjcId, sender: ObjcId);
@@ -213,6 +215,8 @@ pub struct RenderState {
     pub cb_val: u64 = 0u64
     pub cg_bitmap_image: u64 = 0u64
     pub cg_color_space: u64 = 0u64
+    pub cg_color_space_name: u64 = 0u64
+    pub cg_space_srgb: u64 = 0u64
     pub cg_bitmap_ctx_create: u64 = 0u64
     pub cg_main_display_id: u64 = 0u64
     pub cg_display_copy_space: u64 = 0u64
@@ -255,6 +259,7 @@ pub struct RenderState {
 pub extern service MacGfx {
     @indirect fn bitmap_image(fp: u64, ctx: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn color_space_create(fp: u64) -> Option<std.ffi.Ptr<()>>;
+    @indirect fn color_space_create_name(fp: u64, name: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>>;
     @indirect fn main_display_id(fp: u64) -> u32;
     @indirect fn display_copy_color_space(fp: u64, display: u32) -> Option<std.ffi.Ptr<()>>;
     @indirect fn bitmap_ctx_create(fp: u64, data: Option<std.ffi.MutPtr<()>>, w: std.ffi.CSize, h: std.ffi.CSize, bpc: std.ffi.CSize, bpr: std.ffi.CSize, space: std.ffi.Ptr<()>, info: u32) -> Option<std.ffi.Ptr<()>>;
@@ -365,6 +370,8 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.cb_val = dlsym_tok(lib_cf, std.ffi.cstr_static("kCFTypeDictionaryValueCallBacks"))
     rs.cg_bitmap_image = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreateImage"))
     rs.cg_color_space = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorSpaceCreateDeviceRGB"))
+    rs.cg_color_space_name = dlsym_tok(lib_cg, std.ffi.cstr_static("CGColorSpaceCreateWithName"))
+    rs.cg_space_srgb = dlsym_var_u64(lib_cg, std.ffi.cstr_static("kCGColorSpaceSRGB"))
     rs.cg_bitmap_ctx_create = dlsym_tok(lib_cg, std.ffi.cstr_static("CGBitmapContextCreate"))
     rs.cg_main_display_id = dlsym_tok(lib_cg, std.ffi.cstr_static("CGMainDisplayID"))
     rs.cg_display_copy_space = dlsym_tok(lib_cg, std.ffi.cstr_static("CGDisplayCopyColorSpace"))
@@ -420,32 +427,25 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.keys_scratch = keys_scratch.raw()
     rs.vals_scratch = vals_scratch.raw()
     rs.bounds_scratch = bounds_scratch.raw()
-    let display_space = if rs.cg_main_display_id != 0u64 && rs.cg_display_copy_space != 0u64 {
-        let did = MacGfx.main_display_id(rs.cg_main_display_id)
-        opt_p(MacGfx.display_copy_color_space(rs.cg_display_copy_space, did))
+    // sRGB matches the window color space and the opaque BGRA bitmap; this
+    // avoids CoreAnimation's per-frame color transform and alpha conversion.
+    let srgb = if rs.cg_color_space_name != 0u64 && rs.cg_space_srgb != 0u64 {
+        opt_p(MacGfx.color_space_create_name(rs.cg_color_space_name, pv(rs.cg_space_srgb)))
     } else {
         0u64
     }
-    let using_display = display_space != 0u64
-    rs.space = if using_display { display_space } else { opt_p(MacGfx.color_space_create(rs.cg_color_space)) }
+    rs.space = if srgb != 0u64 { srgb } else { opt_p(MacGfx.color_space_create(rs.cg_color_space)) }
     if rs.space == 0u64 { return rs }
     let pw = w * 2u64
     let ph = h * 2u64
-    rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 2u32 | (2u32 << 12u32)))
-    if rs.ctx == 0u64 && using_display {
-        MacGfx.cf_release(rs.cf_release, pv(rs.space))
-        rs.space = opt_p(MacGfx.color_space_create(rs.cg_color_space))
-        if rs.space != 0u64 {
-            rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 2u32 | (2u32 << 12u32)))
-        }
-    }
+    rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 6u32 | (2u32 << 12u32)))
     if rs.ctx == 0u64 {
         if rs.space != 0u64 {
             MacGfx.cf_release(rs.cf_release, pv(rs.space))
         }
         rs.space = opt_p(MacGfx.color_space_create(rs.cg_color_space))
         if rs.space != 0u64 {
-            rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 1u32 | (4u32 << 12u32)))
+            rs.ctx = opt_p(MacGfx.bitmap_ctx_create(rs.cg_bitmap_ctx_create, Option<std.ffi.MutPtr<()>>.None, std.ffi.CSize.from_u64(pw), std.ffi.CSize.from_u64(ph), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(0u64), pv(rs.space), 6u32 | (2u32 << 12u32)))
         }
     }
     if rs.ctx == 0u64 { return rs }
@@ -534,6 +534,10 @@ fn rrect_path(rs: RenderState, x: f64, y_top: f64, w: f64, h: f64, rtl: f32, rtr
 
 fn fill_rrect(rs: RenderState, x: f64, y: f64, w: f64, h: f64, rtl: f32, rtr: f32, rbr: f32, rbl: f32, cr: f64, cg: f64, cb: f64, ca: f64) needs { MacGfx, std.Unsafe } {
     MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), cr, cg, cb, ca)
+    if rtl <= 0.01f32 && rtr <= 0.01f32 && rbr <= 0.01f32 && rbl <= 0.01f32 {
+        MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), x, rs.h.to_f64() - (y + h), w, h)
+        return
+    }
     rrect_path(rs, x, y, w, h, rtl, rtr, rbr, rbl)
     MacGfx.fill_path(rs.cg_fill_path, pv(rs.ctx))
 }
@@ -638,8 +642,12 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
     }
     let (fr, fg, fb, fa) = premul_srgb(fr0, fg0, fb0, fa0)
     let (br, bg, bb, ba) = premul_srgb(sr0, sg0, sb0, sa0)
-    MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
-    if has_clip { apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3) }
+    let saved = false
+    if has_clip {
+        MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
+        apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3)
+        saved = true
+    }
     let bw64 = if bw > 0.0f32 { bw.to_f64() } else { 0.0 }
     if bw64 > 0.01 && ba > 0.001 {
         fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, br, bg, bb, ba)
@@ -655,7 +663,7 @@ fn draw_quad(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64) needs
             fill_rrect(rs, rx.to_f64(), ry.to_f64(), rw.to_f64(), rh.to_f64(), rtl, rtr, rbr, rbl, fr, fg, fb, fa)
         }
     }
-    MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
+    if saved { MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx)) }
 }
 
 fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_bytes: [u8]) needs { MacGfx, std.Unsafe, CLib } {
@@ -813,37 +821,37 @@ fn draw_run(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, text_b
     MacGfx.cf_release(rs.cf_release, pv(font))
 }
 
-fn empty_img_slot() -> ImageSlot { ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64 } }
-fn find_img_slot(slots: [ImageSlot; 8], id: u64) -> ImageSlot {
+fn empty_img_slot() -> ImageSlot { ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64, cg: 0u64 } }
+fn find_img_slot(slots: [ImageSlot; 256], id: u64) -> ImageSlot {
     if id == 0u64 { return empty_img_slot() }
     let i = 0u64
-    while i < 8u64 {
+    while i < 256u64 {
         if slots[i].id == id { return slots[i] }
         i += 1u64
     }
     empty_img_slot()
 }
-fn find_img_index(slots: [ImageSlot; 8], id: u64) -> i64 {
+fn find_img_index(slots: [ImageSlot; 256], id: u64) -> i64 {
     if id == 0u64 { return -1i64 }
     let i = 0u64
-    while i < 8u64 {
+    while i < 256u64 {
         if slots[i].id == id { return i.to_i64() }
         i += 1u64
     }
     -1i64
 }
-fn empty_img_index(slots: [ImageSlot; 8]) -> i64 {
+fn empty_img_index(slots: [ImageSlot; 256]) -> i64 {
     let i = 0u64
-    while i < 8u64 {
+    while i < 256u64 {
         if slots[i].id == 0u64 { return i.to_i64() }
         i += 1u64
     }
     -1i64
 }
-fn max_img_id(slots: [ImageSlot; 8]) -> u64 {
+fn max_img_id(slots: [ImageSlot; 256]) -> u64 {
     let mx = 0u64
     let i = 0u64
-    while i < 8u64 {
+    while i < 256u64 {
         if slots[i].id > mx { mx = slots[i].id }
         i += 1u64
     }
@@ -941,7 +949,7 @@ fn draw_frost_mac(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, 
 
 fn present_layer_mac(rs: RenderState, layer: u64, max_band: u64,
     quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect],
-    img_slots: [ImageSlot; 8], blur_img: u64) needs { MacGfx, CLib, std.Unsafe } {
+    img_slots: [ImageSlot; 256], blur_img: u64) needs { MacGfx, CLib, std.Unsafe } {
     let band = 0u64
     while band <= max_band {
         let qi = 0u64
@@ -973,7 +981,7 @@ fn present_layer_mac(rs: RenderState, layer: u64, max_band: u64,
     }
 }
 
-fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 8]) needs { MacGfx, CLib, std.Unsafe } {
+fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe } {
     if rs.ctx == 0u64 { return }
     let w = rs.w.to_f64()
     let h = rs.h.to_f64()
@@ -1009,7 +1017,6 @@ fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs:
         rn += 1u64
     }
     MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
-    MacGfx.clear_rect(rs.cg_clear_rect, pv(rs.ctx), 0.0, 0.0, w, h)
     MacGfx.set_rgb_fill(rs.cg_rgb_fill, pv(rs.ctx), 0.11, 0.11, 0.12, 1.0)
     MacGfx.fill_rect(rs.cg_fill_rect, pv(rs.ctx), 0.0, 0.0, w, h)
     present_layer_mac(rs, 0u64, max_band, quads, images, runs, text_bytes, clips, img_slots, 0u64)
@@ -1104,24 +1111,20 @@ fn draw_image_mac(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, 
             clh = c3.to_f64()
         }
     }
-    let size_bytes = slot.w * slot.h * 4u64
-    let provider = opt_p(MacGfx.data_provider(rs.cg_data_provider, Option<std.ffi.Ptr<()>>.None, p_at<u8>(slot.data), std.ffi.CSize.from_u64(size_bytes), Option<std.ffi.Ptr<()>>.None))
-    if provider == 0u64 { return }
-    let cgimg = opt_p(MacGfx.image_create(rs.cg_image_create, std.ffi.CSize.from_u64(slot.w), std.ffi.CSize.from_u64(slot.h), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(32u64), std.ffi.CSize.from_u64(slot.w * 4u64), pv(rs.space), 1u32 | (4u32 << 12u32), pv(provider), Option<std.ffi.Ptr<()>>.None, 0u32, 0u32))
-    if cgimg == 0u64 {
-        MacGfx.cf_release(rs.cf_release, pv(provider))
-        return
+    let cgimg = slot.cg
+    if cgimg == 0u64 { return }
+    let saved = false
+    if has_clip {
+        MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
+        apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3)
+        saved = true
     }
-    MacGfx.save_gstate(rs.cg_save, pv(rs.ctx))
-    if has_clip { apply_clip(rs, clx, cly, clw, clh, cr0, cr1, cr2, cr3) }
     let y_bottom = rs.h.to_f64() - (ry + rh)
     MacGfx.draw_image(rs.cg_draw_image, pv(rs.ctx), NsRect { x: rx, y: y_bottom, w: rw, h: rh }, pv(cgimg))
-    MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx))
-    MacGfx.cf_release(rs.cf_release, pv(cgimg))
-    MacGfx.cf_release(rs.cf_release, pv(provider))
+    if saved { MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx)) }
 }
 
-fn present_render(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 8]) needs { MacGfx, CLib, std.Unsafe } {
+fn present_render(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe } {
     present_layers(rs, quads, images, runs, text_bytes, clips, img_slots)
 }
 
@@ -1238,10 +1241,10 @@ fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib }
 }
 
 fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
-    let p = cmalloc(1024u64)
+    let p = cmalloc(16384u64)
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(p.raw())
     let zero = HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
-    let slot0 = ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64 }
+    let slot0 = ImageSlot { id: 0u64, data: 0u64, w: 0u64, h: 0u64, cg: 0u64 }
     let font_buf = cmalloc(128u64)
     if font_buf.raw() != 0u64 { font_buf.write_at(0u64, 0u8) }
     let init = HostState {
@@ -1273,7 +1276,7 @@ fn make_state_ptr() -> std.ffi.MutPtr<HostState> needs { CLib, std.Unsafe } {
         events_len: 0u32
         render: 0u64
         font_buf: font_buf.raw()
-        images: [slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0]
+        images: [slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0, slot0]
         events: [zero, zero, zero, zero, zero, zero, zero, zero]
     }
     sp.write(init)
@@ -1311,6 +1314,8 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         AppKit.set_content_view(win, view)
         AppKit.set_image_scaling(view, 2u64)
         AppKit.set_image_alignment(view, 2u64)
+        let srgb = AppKit.srgb_color_space(CLib.get_class(std.ffi.cstr_static("NSColorSpace")))
+        if srgb.raw != 0u64 { AppKit.set_color_space(win, srgb) }
         let bgc = AppKit.color_red(CLib.get_class(std.ffi.cstr_static("NSColor")), 15.0 / 255.0, 17.0 / 255.0, 21.0 / 255.0, 1.0)
         if bgc != 0u64 { AppKit.set_background_color(win, ObjcId { raw: bgc }) }
         AppKit.order_front(win, win)
@@ -2111,17 +2116,19 @@ pub fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 {
 }
 @c_fn("blood_ui_image")
 pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
-    provide { std.Unsafe, CLib } {
+    provide { std.Unsafe, CLib, MacGfx } {
         if host == 0u64 || w == 0u64 || h == 0u64 || w > 8192u64 || h > 8192u64 { return id }
         let need = w * h * 4u64
         if rgba.len < need { return id }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
+        let rs = if st.render != 0u64 { read_render(st.render) } else { RenderState {} }
         let found = if id != 0u64 { find_img_index(st.images, id) } else { -1i64 }
         let ix = if found >= 0i64 { found } else { empty_img_index(st.images) }
         if ix < 0i64 { return 0u64 }
         let slot_ix = ix.to_u64()
         let prev = st.images[slot_ix]
+        if prev.cg != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(prev.cg)) }
         if prev.data != 0u64 { free_raw(prev.data) }
         let data = cmalloc(need)
         if data.raw() == 0u64 {
@@ -2136,28 +2143,43 @@ pub fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 {
             let g = rgba[o + 1u64].to_u32()
             let b = rgba[o + 2u64].to_u32()
             let a = rgba[o + 3u64].to_u32()
-            data.write_at(o, ((r * a + 127u32) / 255u32).to_u8())
+            // BGRA premultiplied matches the CGBitmapContext layout exactly.
+            data.write_at(o, ((b * a + 127u32) / 255u32).to_u8())
             data.write_at(o + 1u64, ((g * a + 127u32) / 255u32).to_u8())
-            data.write_at(o + 2u64, ((b * a + 127u32) / 255u32).to_u8())
+            data.write_at(o + 2u64, ((r * a + 127u32) / 255u32).to_u8())
             data.write_at(o + 3u64, a.to_u8())
             i += 1u64
         }
+        let cgimg = if rs.cg_data_provider != 0u64 && rs.cg_image_create != 0u64 && rs.cf_release != 0u64 && rs.space != 0u64 {
+            let provider = opt_p(MacGfx.data_provider(rs.cg_data_provider, Option<std.ffi.Ptr<()>>.None, p_at<u8>(data.raw()), std.ffi.CSize.from_u64(need), Option<std.ffi.Ptr<()>>.None))
+            if provider != 0u64 {
+                let im = opt_p(MacGfx.image_create(rs.cg_image_create, std.ffi.CSize.from_u64(w), std.ffi.CSize.from_u64(h), std.ffi.CSize.from_u64(8u64), std.ffi.CSize.from_u64(32u64), std.ffi.CSize.from_u64(w * 4u64), pv(rs.space), 2u32 | (2u32 << 12u32), pv(provider), Option<std.ffi.Ptr<()>>.None, 0u32, 0u32))
+                MacGfx.cf_release(rs.cf_release, pv(provider))
+                im
+            } else {
+                0u64
+            }
+        } else {
+            0u64
+        }
         let use_id = if id != 0u64 { id } else { max_img_id(st.images) + 1u64 }
-        st.images[slot_ix] = ImageSlot { id: use_id, data: data.raw(), w, h }
+        st.images[slot_ix] = ImageSlot { id: use_id, data: data.raw(), w, h, cg: cgimg }
         sp.write(st)
         use_id
     }
 }
 @c_fn("blood_ui_image_release")
 pub fn release_image(host: u64, id: u64) -> u64 {
-    provide { std.Unsafe, CLib } {
+    provide { std.Unsafe, CLib, MacGfx } {
         if host == 0u64 { return 0u64 }
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
+        let rs = if st.render != 0u64 { read_render(st.render) } else { RenderState {} }
         let ix = find_img_index(st.images, id)
         if ix < 0i64 { return 0u64 }
         let slot_ix = ix.to_u64()
         let prev = st.images[slot_ix]
+        if prev.cg != 0u64 && rs.cf_release != 0u64 { MacGfx.cf_release(rs.cf_release, pv(prev.cg)) }
         if prev.data != 0u64 { free_raw(prev.data) }
         st.images[slot_ix] = empty_img_slot()
         sp.write(st)
@@ -2171,7 +2193,25 @@ pub fn read_pixels(host: u64, mut dst: [u8]) -> u64 { let _ = (host, dst); 0u64 
 @c_fn("blood_ui_display_at_pointer")
 pub fn display_at_pointer(host: u64, mut out: [DisplayMetrics]) -> u64 { let _ = (host, out); 0u64 }
 @c_fn("blood_ui_window_display")
-pub fn window_display(host: u64, mut out: [DisplayMetrics]) -> u64 { let _ = (host, out); 0u64 }
+pub fn window_display(host: u64, mut out: [DisplayMetrics]) -> u64 {
+    provide { std.Unsafe } {
+        if host == 0u64 || out.len < 1u64 { return 0u64 }
+        let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
+        let st = sp.read()
+        if st.closed != 0u32 || st.window.raw == 0u64 { return 0u64 }
+        let b: [u8; 64] = [0u8; 64]
+        let w = std.f32.to_bits(st.width.to_f32())
+        let h = std.f32.to_bits(st.height.to_f32())
+        std.bytes.store_u32_le_slice(mut b, 8u64, w)
+        std.bytes.store_u32_le_slice(mut b, 12u64, h)
+        std.bytes.store_u32_le_slice(mut b, 24u64, w)
+        std.bytes.store_u32_le_slice(mut b, 28u64, h)
+        std.bytes.store_u32_le_slice(mut b, 56u64, std.f32.to_bits(2.0f32))
+        std.bytes.store_u32_le_slice(mut b, 60u64, 2u32)
+        out[0u64] = DisplayMetrics { b }
+        1u64
+    }
+}
 @c_fn("blood_ui_set_ui_scale")
 pub fn set_ui_scale(host: u64, scale_milli: u64) -> u64 { let _ = (host, scale_milli); 0u64 }
 @c_fn("blood_ui_ui_scale")
@@ -2428,6 +2468,8 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
     let stage = std.sys.Env.var("BLOODY_APPS_FFI_ROOT") ?? "."
     let raw_args = std.os.args()
     let out: Vec<str> = []
+    let frameworks: Vec<str> = []
+    let fdirs: Vec<str> = []
     let link = false
     let mf = ""
     let orig = ""
@@ -2441,7 +2483,13 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             i += 1u64
             continue
         }
-        if a == "-framework" || a == "-F" {
+        if a == "-framework" && i + 1u64 < raw_args.len() {
+            frameworks.push(raw_args[i + 1u64].clone())
+            i += 2u64
+            continue
+        }
+        if a == "-F" && i + 1u64 < raw_args.len() {
+            fdirs.push(raw_args[i + 1u64].clone())
             i += 2u64
             continue
         }
@@ -2451,7 +2499,12 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
             i += 2u64
             continue
         }
-        if std.text.starts_with(a, "-F") || a == "-fobjc-arc" || std.text.starts_with(a, "-fms-") {
+        if std.text.starts_with(a, "-F") {
+            fdirs.push(a[2u64..a.len()].clone())
+            i += 1u64
+            continue
+        }
+        if a == "-fobjc-arc" || std.text.starts_with(a, "-fms-") {
             i += 1u64
             continue
         }
@@ -2536,6 +2589,16 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
     }
     if link {
         if target == "x86_64-macos" || target == "aarch64-macos" {
+            out.push("-F")
+            out.push("${stage}/macstubs/frameworks")
+            for dir in fdirs {
+                out.push("-F")
+                out.push(dir.clone())
+            }
+            for fw in frameworks {
+                out.push("-framework")
+                out.push(fw.clone())
+            }
             out.push("-L${stage}/macstubs")
             out.push("-lobjc")
         }
