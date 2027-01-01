@@ -166,20 +166,8 @@ fn collect_pool(n: AXmlNode, mut pool: Vec<str>) {
     }
 }
 
-fn utf16_len(s: str) -> u64 {
-    let n: u64 = 0
-    for c in s.chars() {
-        if c >= 0x10000 {
-            n += 2
-        } else {
-            n += 1
-        }
-    }
-    n
-}
-
 fn append_utf16(mut data: std.bytes.Bytes, s: str) {
-    let n = utf16_len(s)
+    let n = s.utf16_count()
     if n >= 0x8000 {
         data.push_u16_le(((n >> 16) | 0x8000).to_u16())
         data.push_u16_le(n.to_u16())

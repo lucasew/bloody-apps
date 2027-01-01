@@ -188,12 +188,19 @@ pub extern service AppKit {
     @objc("setBackgroundColor:") fn set_background_color(win: ObjcId, color: ObjcId);
 }
 
-pub extern service RawObjc {
-    @indirect fn rect_u64_a(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64, style_mask: std.ffi.CULong, backing: std.ffi.CULong, defer: i32) -> Option<std.ffi.Ptr<()>>;
-    @indirect fn rect_u64(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64) -> Option<std.ffi.Ptr<()>>;
-    @indirect fn size_void(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, w: f64, h: f64);
-    @indirect fn point_void(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64);
-    @indirect fn frame_void(fp: u64, recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, move frame: NsRect, display: bool);
+pub extern service ObjcMsg {
+    fn rect_u64_a(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64, style_mask: std.ffi.CULong, backing: std.ffi.CULong, defer: i32) -> Option<std.ffi.Ptr<()>> = "objc_msgSend";
+    fn rect_u64(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64, w: f64, h: f64) -> Option<std.ffi.Ptr<()>> = "objc_msgSend";
+    fn size_void(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, w: f64, h: f64) = "objc_msgSend";
+    fn point_void(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, x: f64, y: f64) = "objc_msgSend";
+    fn frame_void(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, move frame: NsRect, display: bool) = "objc_msgSend";
+    fn msg_u64_0(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>> = "objc_msgSend";
+    fn msg_void_0(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>) = "objc_msgSend";
+    fn msg_void_1(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, a: std.ffi.Ptr<()>) = "objc_msgSend";
+    fn msg_image_init(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, cg: std.ffi.Ptr<()>, w: f64, h: f64) -> Option<std.ffi.Ptr<()>> = "objc_msgSend";
+    fn msg_point_0(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>) -> NsPoint = "objc_msgSend";
+    fn msg_obj_1(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, a: std.ffi.Ptr<()>) -> Option<std.ffi.Ptr<()>> = "objc_msgSend";
+    fn msg_value_get(recv: std.ffi.Ptr<()>, sel: std.ffi.Ptr<()>, out: std.ffi.MutPtr<()>, size: std.ffi.CULong) = "objc_msgSend";
 }
 
 @repr(C) @derive(Copy)
@@ -216,7 +223,6 @@ pub struct RenderState {
     pub fill_template: u64 = 0u64
     pub key_ctx_attr: u64 = 0u64
     pub bool_true: u64 = 0u64
-    pub f_msg: u64 = 0u64
     pub cls_nsimage: u64 = 0u64
     pub sel_alloc: u64 = 0u64
     pub sel_init_image: u64 = 0u64
@@ -369,10 +375,6 @@ fn sel_tok(name: std.ffi.CStr) -> u64 needs { CLib } {
     CLib.sel_registerName(name).raw()
 }
 
-fn raw_msg_send() -> u64 needs { std.Unsafe, CLib } {
-    let lib = dlopen_tok(std.ffi.cstr_static("/usr/lib/libobjc.A.dylib"), 2i32)
-    dlsym_tok(lib, std.ffi.cstr_static("objc_msgSend"))
-}
 
 fn dlsym_var_u64(handle: u64, name: std.ffi.CStr) -> u64 needs { CLib, std.Unsafe } {
     let addr = dlsym_tok(handle, name)
@@ -402,7 +404,6 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     let cf_a = dlopen_tok(std.ffi.cstr_static("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"), 2i32)
     let lib_cf = if cf_a != 0u64 { cf_a } else { lib_appkit }
     if lib_objc == 0u64 || lib_appkit == 0u64 || lib_cg == 0u64 || lib_ct == 0u64 || lib_cf == 0u64 { return rs }
-    rs.f_msg = dlsym_tok(lib_objc, std.ffi.cstr_static("objc_msgSend"))
     rs.cls_nsimage = CLib.get_class(std.ffi.cstr_static("NSImage")).raw
     rs.sel_alloc = sel_tok(std.ffi.cstr_static("alloc"))
     rs.sel_init_image = sel_tok(std.ffi.cstr_static("initWithCGImage:size:"))
@@ -469,7 +470,7 @@ fn create_render(view: u64, w: u64, h: u64) -> RenderState needs { std.Unsafe, s
     rs.ct_line_create = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineCreateWithAttributedString"))
     rs.ct_line_width = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineGetTypographicBounds"))
     rs.ct_line_draw = dlsym_tok(lib_ct, std.ffi.cstr_static("CTLineDraw"))
-    if rs.f_msg == 0u64 || rs.cls_nsimage == 0u64 || rs.cg_bitmap_ctx_create == 0u64 ||
+    if rs.cls_nsimage == 0u64 || rs.cg_bitmap_ctx_create == 0u64 ||
        rs.cg_color_space == 0u64 || rs.cg_bitmap_image == 0u64 || rs.cf_str_bytes == 0u64 ||
        rs.cf_dict_create == 0u64 || rs.cf_attr_str_create == 0u64 || rs.cf_release == 0u64 ||
        rs.ct_font_ui == 0u64 || rs.ct_line_create == 0u64 || rs.ct_line_width == 0u64 ||
@@ -1317,7 +1318,7 @@ fn present_layer_mac(rs: RenderState, layer: u64, max_band: u64,
     }
 }
 
-fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe } {
+fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe, ObjcMsg } {
     if rs.ctx == 0u64 { return }
     let w = rs.w.to_f64()
     let h = rs.h.to_f64()
@@ -1417,12 +1418,12 @@ fn present_layers(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs:
     }
     let cgimg = opt_p(MacGfx.bitmap_image(rs.cg_bitmap_image, pv(rs.ctx)))
     if cgimg != 0u64 && rs.view != 0u64 {
-        let obj = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(rs.cls_nsimage), pv(rs.sel_alloc)))
+        let obj = opt_p(ObjcMsg.msg_u64_0(pv(rs.cls_nsimage), pv(rs.sel_alloc)))
         if obj != 0u64 {
-            let img = opt_p(MacGfx.msg_image_init(rs.f_msg, pv(obj), pv(rs.sel_init_image), pv(cgimg), w, h))
+            let img = opt_p(ObjcMsg.msg_image_init(pv(obj), pv(rs.sel_init_image), pv(cgimg), w, h))
             if img != 0u64 {
-                MacGfx.msg_void_1(rs.f_msg, pv(rs.view), pv(rs.sel_set_image), pv(img))
-                MacGfx.msg_void_0(rs.f_msg, pv(img), pv(rs.sel_release))
+                ObjcMsg.msg_void_1(pv(rs.view), pv(rs.sel_set_image), pv(img))
+                ObjcMsg.msg_void_0(pv(img), pv(rs.sel_release))
             }
         }
         MacGfx.cf_release(rs.cf_release, pv(cgimg))
@@ -1496,7 +1497,7 @@ fn draw_image_mac(rs: RenderState, b: [u8], clips: [ClipRect], clip_count: u64, 
     if saved { MacGfx.restore_gstate(rs.cg_restore, pv(rs.ctx)) }
 }
 
-fn present_render(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe } {
+fn present_render(rs: RenderState, quads: [QuadInst], images: [ImageInst], runs: [TextRun], text_bytes: [u8], clips: [ClipRect], img_slots: [ImageSlot; 256]) needs { MacGfx, CLib, std.Unsafe, ObjcMsg } {
     present_layers(rs, quads, images, runs, text_bytes, clips, img_slots)
 }
 
@@ -1546,13 +1547,13 @@ fn render_font_metrics(rs: RenderState, size_pt: f32, face_raw: u64, mut out: [f
     4u64
 }
 
-fn event_text_ptr(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib, AppKit } {
+fn event_text_ptr(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib, AppKit, ObjcMsg } {
     if host == 0u64 { return 0u64 }
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
     let st = sp.read()
     if st.render == 0u64 { return 0u64 }
     let rs = read_render(st.render)
-    if rs.f_msg == 0u64 || rs.sel_characters == 0u64 || rs.sel_utf8_string == 0u64 { return 0u64 }
+    if rs.sel_characters == 0u64 || rs.sel_utf8_string == 0u64 { return 0u64 }
     let raw_flags = AppKit.ev_mods(ObjcId { raw: ev })
     let chord = ((raw_flags >> 20u64) & 1u64) != 0u64 || ((raw_flags >> 18u64) & 1u64) != 0u64
     let chars_sel = if chord {
@@ -1560,9 +1561,9 @@ fn event_text_ptr(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib, A
     } else {
         rs.sel_characters
     }
-    let ns = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ev), pv(chars_sel)))
+    let ns = opt_p(ObjcMsg.msg_u64_0(pv(ev), pv(chars_sel)))
     if ns == 0u64 { return 0u64 }
-    opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(ns), pv(rs.sel_utf8_string)))
+    opt_p(ObjcMsg.msg_u64_0(pv(ns), pv(rs.sel_utf8_string)))
 }
 
 fn event_text_scalar_at(ptr: u64, off: u64) -> (u32, u64) needs { std.Unsafe } {
@@ -1589,15 +1590,15 @@ fn event_text_scalar_at(ptr: u64, off: u64) -> (u32, u64) needs { std.Unsafe } {
     (0u32, 1u64)
 }
 
-fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib } {
+fn mouse_pos_blood(host: u64, ev: u64) -> u64 needs { std.Unsafe, MacGfx, CLib, ObjcMsg } {
     if host == 0u64 { return 0u64 }
     let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
     let st = sp.read()
     if st.render == 0u64 { return 0u64 }
     let rs = read_render(st.render)
-    if rs.f_msg == 0u64 || rs.sel_location == 0u64 { return 0u64 }
-    let pt = MacGfx.msg_point_0(rs.f_msg, pv(ev), pv(rs.sel_location))
-    let flipped = opt_p(MacGfx.msg_u64_0(rs.f_msg, pv(st.view.raw), pv(rs.sel_is_flipped))) & 1u64
+    if rs.sel_location == 0u64 { return 0u64 }
+    let pt = ObjcMsg.msg_point_0(pv(ev), pv(rs.sel_location))
+    let flipped = opt_p(ObjcMsg.msg_u64_0(pv(st.view.raw), pv(rs.sel_is_flipped))) & 1u64
     let y_top = if flipped != 0u64 { pt.y } else { st.height - pt.y }
     let fx = pt.x * 16.0
     let fy = y_top * 16.0
@@ -1660,7 +1661,7 @@ pub fn now_ns() -> u64 { provide { CLib } { CLib.clock_gettime_nsec_np(6u32) } }
 @c_fn("blood_ui_open")
 pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { std.mem.Arena, CLib, AppKit, RawObjc, MacGfx, MacGpu } {
+    provide { std.mem.Arena, CLib, AppKit, ObjcMsg, MacGfx, MacGpu } {
         let _ = kind
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
@@ -1670,14 +1671,13 @@ pub fn open(w: u64, h: u64, title: [u8], kind: u64) -> u64 {
         AppKit.finish_launching(app)
         let wf = w.to_f64()
         let hf = h.to_f64()
-        let msg_send = raw_msg_send()
         let win_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSWindow")))
-        let win_raw = opt_p(RawObjc.rect_u64_a(msg_send, pv(win_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithContentRect:styleMask:backing:defer:"))), 80.0, 80.0, wf, hf, std.ffi.CULong.from_u64(15u64), std.ffi.CULong.from_u64(2u64), 0i32))
+        let win_raw = opt_p(ObjcMsg.rect_u64_a(pv(win_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithContentRect:styleMask:backing:defer:"))), 80.0, 80.0, wf, hf, std.ffi.CULong.from_u64(15u64), std.ffi.CULong.from_u64(2u64), 0i32))
         let win = ObjcId { raw: win_raw }
         let tc = std.ffi.CStr.from_bytes(title) catch { std.Malformed { .. } => std.ffi.cstr_static("App") }
         AppKit.set_title(win, AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), tc))
         let view_obj = AppKit.alloc(CLib.get_class(std.ffi.cstr_static("NSView")))
-        let view_raw = opt_p(RawObjc.rect_u64(msg_send, pv(view_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithFrame:"))), 0.0, 0.0, wf, hf))
+        let view_raw = opt_p(ObjcMsg.rect_u64(pv(view_obj.raw), pv(sel_tok(std.ffi.cstr_static("initWithFrame:"))), 0.0, 0.0, wf, hf))
         let view = ObjcId { raw: view_raw }
         AppKit.set_content_view(win, view)
         let srgb = AppKit.srgb_color_space(CLib.get_class(std.ffi.cstr_static("NSColorSpace")))
@@ -1761,14 +1761,13 @@ pub fn set_window_level(host: u64, level: u64) -> u64 { let _ = (host, level); 0
 @c_fn("blood_ui_set_logical_size")
 pub fn set_logical_size(host: u64, w_pt: u32, h_pt: u32) {
     provide { std.Unsafe } {
-    provide { CLib, RawObjc } {
+    provide { CLib, ObjcMsg } {
         if host == 0u64 { return }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
-        let msg_send = raw_msg_send()
-        RawObjc.size_void(msg_send, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setContentSize:"))), w_pt.to_f64(), h_pt.to_f64())
+        ObjcMsg.size_void(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setContentSize:"))), w_pt.to_f64(), h_pt.to_f64())
         st.width = w_pt.to_f64()
         st.height = h_pt.to_f64()
         sp.write(st)
@@ -1783,22 +1782,26 @@ pub fn set_cursor(host: u64, kind: u32) -> u64 { let _ = (host, kind); 0u64 }
 pub fn set_overlay_hits(host: u64, rects: [ClipRect], blocking: u64) -> u64 { let _ = (host, rects, blocking); 0u64 }
 @c_fn("blood_ui_toggle_fullscreen")
 pub fn toggle_fullscreen(host: u64) -> u64 { let _ = host; 0u64 }
-fn ns_rect_for_key(obj: u64, key_name: std.ffi.CStr) -> NsRect needs { std.Unsafe, CLib, AppKit, MacGfx } {
+@c_fn("blood_ui_show_alert")
+pub fn show_alert(host: u64, title: [u8], message: [u8], confirm: [u8], cancel: [u8], flags: u64) -> u64 { let _ = (host, title, message, confirm, cancel, flags); 0u64 }
+@c_fn("blood_ui_set_traffic_light_inset")
+pub fn set_traffic_light_inset(host: u64, mode: u64, start: f32, top: f32) -> u64 { let _ = (host, mode, start, top); 0u64 }
+@c_fn("blood_ui_titlebar_insets")
+pub fn titlebar_insets(host: u64, mut out: [f32]) -> u64 { let _ = (host, out); 0u64 }
+fn ns_rect_for_key(obj: u64, key_name: std.ffi.CStr) -> NsRect needs { std.Unsafe, CLib, AppKit, MacGfx, ObjcMsg } {
     let empty = NsRect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     if obj == 0u64 { return empty }
-    let f_msg = raw_msg_send()
-    if f_msg == 0u64 { return empty }
     let scratch = cmalloc(32u64)
     if scratch.raw() == 0u64 { return empty }
     let key = AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), key_name)
     let sel_vk = sel_tok(std.ffi.cstr_static("valueForKey:"))
     let sel_gv = sel_tok(std.ffi.cstr_static("getValue:size:"))
-    let val = opt_p(MacGfx.msg_obj_1(f_msg, pv(obj), pv(sel_vk), pv(key.raw)))
+    let val = opt_p(ObjcMsg.msg_obj_1(pv(obj), pv(sel_vk), pv(key.raw)))
     if val == 0u64 {
         free_raw(scratch.raw())
         return empty
     }
-    MacGfx.msg_value_get(f_msg, pv(val), pv(sel_gv), m_at<()>(scratch.raw()), std.ffi.CULong.from_u64(32u64))
+    ObjcMsg.msg_value_get(pv(val), pv(sel_gv), m_at<()>(scratch.raw()), std.ffi.CULong.from_u64(32u64))
     let out = m_at<NsRect>(scratch.raw()).read()
     free_raw(scratch.raw())
     out
@@ -1860,19 +1863,17 @@ pub fn window_minimize(host: u64) -> u64 {
 @c_fn("blood_ui_window_zoom")
 pub fn window_zoom(host: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx, RawObjc } {
+    provide { CLib, AppKit, MacGfx, ObjcMsg } {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         if st.closed != 0u32 || st.window.raw == 0u64 { return 0u64 }
-        let f_msg = raw_msg_send()
-        if f_msg == 0u64 { return 0u64 }
         let sel_set = sel_tok(std.ffi.cstr_static("setFrame:display:"))
         if st.zoomed {
             let restore = NsRect { x: st.zoom_x, y: st.zoom_y, w: st.zoom_w, h: st.zoom_h }
-            RawObjc.frame_void(f_msg, pv(st.window.raw), pv(sel_set), move restore, true)
+            ObjcMsg.frame_void(pv(st.window.raw), pv(sel_set), move restore, true)
             let cur = sp.read()
             cur.zoomed = false
             sp.write(cur)
@@ -1880,7 +1881,7 @@ pub fn window_zoom(host: u64) -> u64 {
         }
         let frame = ns_rect_for_key(st.window.raw, std.ffi.cstr_static("frame"))
         if !(frame.w > 1.0) || !(frame.h > 1.0) { return 0u64 }
-        let screen_raw = opt_p(MacGfx.msg_u64_0(f_msg, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("screen")))))
+        let screen_raw = opt_p(ObjcMsg.msg_u64_0(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("screen")))))
         let scr = if screen_raw != 0u64 { screen_raw } else { AppKit.main_screen(CLib.get_class(std.ffi.cstr_static("NSScreen"))) }
         if scr == 0u64 { return 0u64 }
         let visible = ns_rect_for_key(scr, std.ffi.cstr_static("visibleFrame"))
@@ -1891,7 +1892,7 @@ pub fn window_zoom(host: u64) -> u64 {
         st.zoom_h = frame.h
         st.zoomed = true
         sp.write(st)
-        RawObjc.frame_void(f_msg, pv(st.window.raw), pv(sel_set), move visible, true)
+        ObjcMsg.frame_void(pv(st.window.raw), pv(sel_set), move visible, true)
         1u64
     }
     }
@@ -1899,29 +1900,27 @@ pub fn window_zoom(host: u64) -> u64 {
 @c_fn("blood_ui_window_move_by")
 pub fn window_move_by(host: u64, dx: f32, dy: f32) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx, RawObjc } {
+    provide { CLib, AppKit, MacGfx, ObjcMsg } {
         if host == 0u64 || !std.f32.is_finite(dx) || !std.f32.is_finite(dy) { return 0u64 }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         if st.closed != 0u32 || st.window.raw == 0u64 { return 0u64 }
-        let f_msg = raw_msg_send()
-        if f_msg == 0u64 { return 0u64 }
         let scratch = cmalloc(32u64)
         if scratch.raw() == 0u64 { return 0u64 }
         let key = AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), std.ffi.cstr_static("frame"))
         let sel_vk = sel_tok(std.ffi.cstr_static("valueForKey:"))
         let sel_gv = sel_tok(std.ffi.cstr_static("getValue:size:"))
-        let val = opt_p(MacGfx.msg_obj_1(f_msg, pv(st.window.raw), pv(sel_vk), pv(key.raw)))
+        let val = opt_p(ObjcMsg.msg_obj_1(pv(st.window.raw), pv(sel_vk), pv(key.raw)))
         if val == 0u64 {
             free_raw(scratch.raw())
             return 0u64
         }
-        MacGfx.msg_value_get(f_msg, pv(val), pv(sel_gv), m_at<()>(scratch.raw()), std.ffi.CULong.from_u64(32u64))
+        ObjcMsg.msg_value_get(pv(val), pv(sel_gv), m_at<()>(scratch.raw()), std.ffi.CULong.from_u64(32u64))
         let frame = m_at<NsRect>(scratch.raw()).read()
         free_raw(scratch.raw())
-        RawObjc.point_void(f_msg, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), frame.x + dx.to_f64(), frame.y - dy.to_f64())
+        ObjcMsg.point_void(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), frame.x + dx.to_f64(), frame.y - dy.to_f64())
         1u64
     }
     }
@@ -1936,25 +1935,19 @@ fn edge_bits(w: f32, h: f32, x: f32, y: f32) -> u32 {
     bits
 }
 
-fn set_window_frame_raw(win: u64, move frame: NsRect) needs { std.Unsafe, CLib, RawObjc } {
-    let f_msg = raw_msg_send()
-    if f_msg != 0u64 {
-        RawObjc.frame_void(f_msg, pv(win), pv(sel_tok(std.ffi.cstr_static("setFrame:display:"))), move frame, true)
-    }
+fn set_window_frame_raw(win: u64, move frame: NsRect) needs { std.Unsafe, CLib, ObjcMsg } {
+    ObjcMsg.frame_void(pv(win), pv(sel_tok(std.ffi.cstr_static("setFrame:display:"))), move frame, true)
 }
 
-fn screen_mouse() -> NsPoint needs { std.Unsafe, CLib, MacGfx } {
-    let zero = NsPoint { x: 0.0, y: 0.0 }
-    let f_msg = raw_msg_send()
-    if f_msg == 0u64 { return zero }
+fn screen_mouse() -> NsPoint needs { std.Unsafe, CLib, ObjcMsg } {
     let cls = CLib.get_class(std.ffi.cstr_static("NSEvent"))
-    MacGfx.msg_point_0(f_msg, pv(cls.raw), pv(sel_tok(std.ffi.cstr_static("mouseLocation"))))
+    ObjcMsg.msg_point_0(pv(cls.raw), pv(sel_tok(std.ffi.cstr_static("mouseLocation"))))
 }
 
 @c_fn("blood_ui_window_drag_begin")
 pub fn window_drag_begin(host: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx } {
+    provide { CLib, AppKit, MacGfx, ObjcMsg } {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
@@ -1981,19 +1974,17 @@ pub fn window_drag_begin(host: u64) -> u64 {
 @c_fn("blood_ui_window_drag_step")
 pub fn window_drag_step(host: u64) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx, RawObjc } {
+    provide { CLib, AppKit, MacGfx, ObjcMsg } {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
         let st = sp.read()
         if st.closed != 0u32 || !st.drag_active || st.window.raw == 0u64 { return 0u64 }
-        let f_msg = raw_msg_send()
-        if f_msg == 0u64 { return 0u64 }
         let p = screen_mouse()
         let nx = p.x - st.drag_grab_x
         let ny = p.y - st.drag_grab_y
-        RawObjc.point_void(f_msg, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), nx, ny)
+        ObjcMsg.point_void(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), nx, ny)
         1u64
     }
     }
@@ -2058,21 +2049,21 @@ fn translate_mods(flags: u64) -> u32 {
     m.to_u32()
 }
 
-fn view_bounds_size(rs: RenderState, view: u64) -> NsSize needs { std.Unsafe, CLib, AppKit, MacGfx } {
+fn view_bounds_size(rs: RenderState, view: u64) -> NsSize needs { std.Unsafe, CLib, AppKit, MacGfx, ObjcMsg } {
     let zero = NsSize { w: 0.0, h: 0.0 }
-    if view == 0u64 || rs.f_msg == 0u64 || rs.sel_value_key == 0u64 || rs.sel_get_value == 0u64 || rs.bounds_scratch == 0u64 {
+    if view == 0u64 || rs.sel_value_key == 0u64 || rs.sel_get_value == 0u64 || rs.bounds_scratch == 0u64 {
         return zero
     }
     let key = AppKit.nsstring(CLib.get_class(std.ffi.cstr_static("NSString")), std.ffi.cstr_static("bounds"))
     if key.raw == 0u64 { return zero }
-    let val = opt_p(MacGfx.msg_obj_1(rs.f_msg, pv(view), pv(rs.sel_value_key), pv(key.raw)))
+    let val = opt_p(ObjcMsg.msg_obj_1(pv(view), pv(rs.sel_value_key), pv(key.raw)))
     if val == 0u64 { return zero }
-    MacGfx.msg_value_get(rs.f_msg, pv(val), pv(rs.sel_get_value), m_at<()>(rs.bounds_scratch), std.ffi.CULong.from_u64(32u64))
+    ObjcMsg.msg_value_get(pv(val), pv(rs.sel_get_value), m_at<()>(rs.bounds_scratch), std.ffi.CULong.from_u64(32u64))
     let rect = m_at<NsRect>(rs.bounds_scratch).read()
     NsSize { w: rect.w, h: rect.h }
 }
 
-fn pump_events(host: u64, wait_ms: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit, MacGfx, RawObjc, MacGpu } {
+fn pump_events(host: u64, wait_ms: u64) -> u64 needs { std.Unsafe, std.mem.Arena, CLib, AppKit, MacGfx, ObjcMsg, MacGpu } {
     {
         if host == 0u64 { return 0u64 }
         let pool = CLib.autorelease_pool_push()
@@ -2237,30 +2228,24 @@ fn pump_events(host: u64, wait_ms: u64) -> u64 needs { std.Unsafe, std.mem.Arena
                 if (AppKit.pressed_mouse_buttons(ne_cls) & 1u64) == 0u64 {
                     st.drag_active = false
                     if !st.zoomed {
-                        let f_msg = raw_msg_send()
-                        if f_msg != 0u64 {
-                            let p = screen_mouse()
-                            let screen_raw = opt_p(MacGfx.msg_u64_0(f_msg, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("screen")))))
-                            let scr = if screen_raw != 0u64 { screen_raw } else { AppKit.main_screen(CLib.get_class(std.ffi.cstr_static("NSScreen"))) }
-                            if scr != 0u64 {
-                                let sframe = ns_rect_for_key(scr, std.ffi.cstr_static("frame"))
-                                let visible = ns_rect_for_key(scr, std.ffi.cstr_static("visibleFrame"))
-                                let top = sframe.y + sframe.h
-                                if visible.w > 1.0 && visible.h > 1.0 && p.x >= sframe.x && p.x <= sframe.x + sframe.w && p.y >= top - 8.0 {
-                                    st.zoomed = true
-                                    set_window_frame_raw(st.window.raw, move visible)
-                                    st.width = visible.w
-                                    st.height = visible.h
-                                }
+                        let p = screen_mouse()
+                        let screen_raw = opt_p(ObjcMsg.msg_u64_0(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("screen")))))
+                        let scr = if screen_raw != 0u64 { screen_raw } else { AppKit.main_screen(CLib.get_class(std.ffi.cstr_static("NSScreen"))) }
+                        if scr != 0u64 {
+                            let sframe = ns_rect_for_key(scr, std.ffi.cstr_static("frame"))
+                            let visible = ns_rect_for_key(scr, std.ffi.cstr_static("visibleFrame"))
+                            let top = sframe.y + sframe.h
+                            if visible.w > 1.0 && visible.h > 1.0 && p.x >= sframe.x && p.x <= sframe.x + sframe.w && p.y >= top - 8.0 {
+                                st.zoomed = true
+                                set_window_frame_raw(st.window.raw, move visible)
+                                st.width = visible.w
+                                st.height = visible.h
                             }
                         }
                     }
                 } else {
-                    let f_msg = raw_msg_send()
-                    if f_msg != 0u64 {
-                        let p = screen_mouse()
-                        RawObjc.point_void(f_msg, pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), p.x - st.drag_grab_x, p.y - st.drag_grab_y)
-                    }
+                    let p = screen_mouse()
+                    ObjcMsg.point_void(pv(st.window.raw), pv(sel_tok(std.ffi.cstr_static("setFrameOrigin:"))), p.x - st.drag_grab_x, p.y - st.drag_grab_y)
                 }
             }
             if st.custom_chrome {
@@ -2341,7 +2326,7 @@ fn pump_events(host: u64, wait_ms: u64) -> u64 needs { std.Unsafe, std.mem.Arena
 @c_fn("blood_ui_poll")
 pub fn poll(host: u64, wait_ms: u64, mut ev: [HostEvent]) -> u64 {
     provide { std.Unsafe } {
-    provide { CLib, AppKit, MacGfx, std.mem.Arena, RawObjc, MacGpu } {
+    provide { CLib, AppKit, MacGfx, std.mem.Arena, ObjcMsg, MacGpu } {
         if host == 0u64 { return 0u64 }
         let _ = pump_events(host, wait_ms)
         let sp: std.ffi.MutPtr<HostState> = std.ffi.MutPtr.from_raw(host)
@@ -2383,7 +2368,7 @@ pub fn wait_ms(wait_ms: u64) {
 pub fn present_frame(host: u64, quads: [QuadInst], tris: [TriInst], icons: [u8], runs: [TextRun], text_bytes: [u8], strokes: [u8], images: [ImageInst], clips: [ClipRect], flags: u64, sidebar_w_milli: u64) -> u64 {
     let _ = icons
     provide { std.Unsafe } {
-    provide { MacGfx, CLib, MacGpu } {
+    provide { MacGfx, CLib, MacGpu, ObjcMsg } {
         let pool = CLib.autorelease_pool_push()
         defer CLib.autorelease_pool_pop(pool)
         if host == 0u64 { return 0u64 }
@@ -2910,6 +2895,31 @@ priv fn macho_add_signature_slot(path: str) -> () needs { std.sys.Fs, std.sys.St
     let _ = try { std.sys.Fs.write(path, bytes)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloody-apps: zig cc: failed to add Mach-O signature slot") }
 }
 
+priv fn depfile_filter_outside(raw: str, pkg_prefix: str, stage_prefix: str) -> str {
+    let out: str = ""
+    let tok: str = ""
+    let i = 0u64
+    while i <= raw.len {
+        let sep = i == raw.len || raw.byte(i) == 32u8 || raw.byte(i) == 9u8 || raw.byte(i) == 10u8 || raw.byte(i) == 13u8
+        if sep {
+            if tok.len > 0u64 {
+                let absolute = std.text.starts_with(tok, "/")
+                let keep = !absolute
+                    || std.text.ends_with(tok, ":")
+                    || (pkg_prefix.len > 0u64 && std.text.starts_with(tok, pkg_prefix))
+                    || std.text.starts_with(tok, stage_prefix)
+                if keep { std.text.push(mut out, tok) }
+                tok = ""
+            }
+            if i < raw.len { std.text.push_scalar(mut out, raw.byte(i).to_u32()) }
+        } else {
+            std.text.push_scalar(mut tok, raw.byte(i).to_u32())
+        }
+        i += 1u64
+    }
+    out
+}
+
 /// Blood `BLOOD_CC` compatibility driver backed by `zig cc`, implemented in the CLI
 /// itself (no shell wrapper). Blood spawns this executable with BLOOD_CC set to the
 /// CLI path and BLOODY_APPS_ZIGCC naming the Zig compiler.
@@ -3097,6 +3107,12 @@ pub fn zigcc_driver() -> u8 needs { std.sys.Host } {
         if raw.len() > 0u64 {
             let fixed = std.text.replace(raw, "${stage}/mac_gpu.c", orig)
             let fixed = std.text.replace(fixed, "${stage}/empty.c", orig)
+            // Zig's bundled libc headers live outside the app/package roots; Blood
+            // 0.0.29+ rejects external-package depfile entries outside the package.
+            let orig_root = std.path.parent(std.path.parent(orig) ?? "") ?? ""
+            let pkg_prefix = if orig_root.len > 0u64 { "${orig_root}/" } else { "" }
+            let stage_prefix = "${stage}/"
+            let fixed = depfile_filter_outside(fixed, pkg_prefix, stage_prefix)
             let _ = try {
                 std.sys.write_text(mf, fixed)?
             } catch {

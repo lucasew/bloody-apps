@@ -1885,6 +1885,12 @@ pub fn set_cursor(host: u64, kind: u32) -> u64 { let _ = (host, kind); 0u64 }
 pub fn set_overlay_hits(host: u64, rects: [ClipRect], blocking: u64) -> u64 { let _ = (host, rects, blocking); 0u64 }
 @c_fn("blood_ui_toggle_fullscreen")
 pub fn toggle_fullscreen(host: u64) -> u64 { let _ = host; 0u64 }
+@c_fn("blood_ui_show_alert")
+pub fn show_alert(host: u64, title: [u8], message: [u8], confirm: [u8], cancel: [u8], flags: u64) -> u64 { let _ = (host, title, message, confirm, cancel, flags); 0u64 }
+@c_fn("blood_ui_set_traffic_light_inset")
+pub fn set_traffic_light_inset(host: u64, mode: u64, start: f32, top: f32) -> u64 { let _ = (host, mode, start, top); 0u64 }
+@c_fn("blood_ui_titlebar_insets")
+pub fn titlebar_insets(host: u64, mut out: [f32]) -> u64 { let _ = (host, out); 0u64 }
 @c_fn("blood_ui_post_event")
 pub fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 {
     provide { std.Unsafe, AndSys } {
